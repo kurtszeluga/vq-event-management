@@ -108,7 +108,7 @@ export default async function handler(request, response) {
       requestedRole: payload.role,
       status: payload.status
     });
-    const profile = {
+    const profile = removeUndefinedFields({
       billingAddress: payload.billingAddress,
       createdDate: existingProfile.exists ? before.createdDate : now,
       email: payload.email,
@@ -148,7 +148,7 @@ export default async function handler(request, response) {
       ...termsAcceptance,
       updatedDate: now,
       userId: userRecord.uid
-    };
+    });
     const batch = db.batch();
 
     batch.set(userRef, profile, { merge: true });
@@ -570,6 +570,12 @@ async function identityPlatformRequest(methodPath, body) {
   }
 
   return data;
+}
+
+function removeUndefinedFields(value) {
+  return Object.fromEntries(
+    Object.entries(value).filter(([, entryValue]) => entryValue !== undefined)
+  );
 }
 
 function safeJsonParse(value) {
