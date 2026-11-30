@@ -46,15 +46,7 @@ const MANUAL_PAYMENT_METHOD_OPTIONS = ['Cash', 'Check'];
 // belongs here: without a filter of its own it matched no button at all, so
 // picking any filter hid it and there was no way to ask for only it.
 export const ACTIVITY_FILTERS = ['Programs', 'Workshops', 'Retreat', 'Challenges', 'Membership'];
-const QUARTER_FILTERS = [
-  { label: 'All Quarters', value: '' },
-  { label: 'Q1 (Jan-March)', value: 'Q1' },
-  { label: 'Q2 (April-June)', value: 'Q2' },
-  { label: 'Q3 (July-Sept)', value: 'Q3' },
-  { label: 'Q4 (Oct-Dec)', value: 'Q4' }
-];
 const DEFAULT_YEAR_FILTER = String(new Date().getFullYear());
-const DEFAULT_QUARTER_FILTER = getQuarterFilterValue(new Date());
 
 // null means unrestricted. It cannot default to ACTIVITY_FILTERS, because
 // Business Listing, For Sale and Other map to '' deliberately - they have no
@@ -102,7 +94,6 @@ function RegistrationPanel({
   const [error, setError] = useState('');
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [quarterFilter, setQuarterFilter] = useState(DEFAULT_QUARTER_FILTER);
   const [payments, setPayments] = useState([]);
   const [paymentSettings, setPaymentSettings] = useState(DEFAULT_PAYMENT_SETTINGS);
   const [registrations, setRegistrations] = useState([]);
@@ -231,17 +222,16 @@ function RegistrationPanel({
     setExpandedRegistrationId('');
 
     // A deep link names ONE event, so none of this list's filters may be left
-    // in a state that hides it. The quarter and year default to today's, and
+    // in a state that hides it. The year defaults to the current one, and
     // groupedRegistrations only builds a group for an event that survives the
-    // filters - so arriving here for an event from an earlier quarter left
+    // filters - so arriving here for an event from an earlier year left
     // selectedEventGroup null. The drilled-in view then showed nothing, and
     // (when the shortcut also asked for it) the Register A Member panel opened
     // with no event behind it, which crashed on submit at `event.id`.
     //
     // Only cleared when an event is actually named; a plain visit to this
-    // panel keeps the current-quarter default it has always had.
+    // panel keeps the current-year default it has always had.
     setActivityFilter('');
-    setQuarterFilter('');
     setYearFilter('');
 
     if (initialRegisterMemberOpen) {
@@ -326,25 +316,23 @@ function RegistrationPanel({
       .filter((scope) => matchesScopeFilters(scope, {
         activityFilter,
         eventStatusFilter,
-        quarterFilter,
         yearFilter
       }))
       .map(buildRegistrationGroup)
       .sort(compareRegistrationGroups),
-    [activityFilter, eventStatusFilter, quarterFilter, registrationScopes, yearFilter]
+    [activityFilter, eventStatusFilter, registrationScopes, yearFilter]
   );
   // Each filter button reports how many cards pressing it would show, so it is
-  // counted with every OTHER filter applied and its own left out. The three
-  // count passes used to ignore the filters they are not about - the activity
-  // and quarter tallies counted archived events while the list showed only
-  // active ones - which is why a button could read (12) above three cards.
+  // counted with every OTHER filter applied and its own left out. These count
+  // passes used to ignore the filters they are not about - the activity tally
+  // counted archived events while the list showed only active ones - which is
+  // why a button could read (12) above three cards.
   const eventStatusCounts = useMemo(() => {
     const counts = Object.fromEntries(EVENT_STATUS_FILTERS.map((filter) => [filter, 0]));
 
     registrationScopes.forEach((scope) => {
       if (
         !matchesScopeActivity(scope, activityFilter)
-        || !matchesScopeQuarter(scope, quarterFilter)
         || !matchesScopeYear(scope, yearFilter)
       ) {
         return;
@@ -358,14 +346,13 @@ function RegistrationPanel({
     });
 
     return counts;
-  }, [activityFilter, quarterFilter, registrationScopes, yearFilter]);
+  }, [activityFilter, registrationScopes, yearFilter]);
   const activityCounts = useMemo(() => {
     const counts = Object.fromEntries(ACTIVITY_FILTERS.map((filter) => [filter, 0]));
 
     registrationScopes.forEach((scope) => {
       if (
         !matchesScopeEventStatus(scope, eventStatusFilter)
-        || !matchesScopeQuarter(scope, quarterFilter)
         || !matchesScopeYear(scope, yearFilter)
       ) {
         return;
@@ -382,34 +369,7 @@ function RegistrationPanel({
     });
 
     return counts;
-  }, [eventStatusFilter, quarterFilter, registrationScopes, yearFilter]);
-  const quarterCounts = useMemo(() => {
-    const counts = Object.fromEntries(QUARTER_FILTERS.map((filter) => [filter.value, 0]));
-
-    registrationScopes.forEach((scope) => {
-      if (
-        !matchesScopeEventStatus(scope, eventStatusFilter)
-        || !matchesScopeActivity(scope, activityFilter)
-        || !matchesScopeYear(scope, yearFilter)
-      ) {
-        return;
-      }
-
-      // Asked of each quarter in turn rather than derived from the event's own
-      // quarter, because a dateless Challenge matches every quarter (see
-      // matchesQuarterFilter) and so appears under all four. All Quarters is
-      // the '' entry, which matches everything in scope - it used to be built
-      // only from events that had a date, so a Challenge was missing from the
-      // one count that was meant to include everything.
-      QUARTER_FILTERS.forEach((filter) => {
-        if (matchesScopeQuarter(scope, filter.value)) {
-          counts[filter.value] += 1;
-        }
-      });
-    });
-
-    return counts;
-  }, [activityFilter, eventStatusFilter, registrationScopes, yearFilter]);
+  }, [eventStatusFilter, registrationScopes, yearFilter]);
   const yearOptions = useMemo(() => {
     const years = new Set();
 
@@ -518,7 +478,6 @@ function RegistrationPanel({
   function handleResetFilters() {
     setActivityFilter('');
     setEventStatusFilter('Active');
-    setQuarterFilter(DEFAULT_QUARTER_FILTER);
     setSelectedEventId('');
     setExpandedRegistrationId('');
     setYearFilter(DEFAULT_YEAR_FILTER);
@@ -532,12 +491,6 @@ function RegistrationPanel({
 
   function handleActivityFilter(nextFilter) {
     setActivityFilter((currentFilter) => (currentFilter === nextFilter ? '' : nextFilter));
-    setSelectedEventId('');
-    setExpandedRegistrationId('');
-  }
-
-  function handleQuarterFilter(nextFilter) {
-    setQuarterFilter((currentFilter) => (currentFilter === nextFilter ? '' : nextFilter));
     setSelectedEventId('');
     setExpandedRegistrationId('');
   }
@@ -841,7 +794,7 @@ function RegistrationPanel({
         ))}
       </div>
       ) : null}
-      <div className="registration-quarter-filters" aria-label="Registration quarter filters">
+      <div className="registration-date-filters" aria-label="Registration year filter">
         <label className="registration-year-filter">
           <span>Year</span>
           <select value={yearFilter} onChange={(event) => handleYearFilter(event.target.value)}>
@@ -853,16 +806,6 @@ function RegistrationPanel({
             ))}
           </select>
         </label>
-        {QUARTER_FILTERS.map((filter) => (
-          <button
-            className={`status-filter-button${quarterFilter === filter.value ? ' active' : ''}`}
-            key={filter.value}
-            type="button"
-            onClick={() => handleQuarterFilter(filter.value)}
-          >
-            {filter.label} ({quarterCounts[filter.value] || 0})
-          </button>
-        ))}
         <button
           className="button-link button-reset secondary-action compact-action registration-reset-button"
           type="button"
@@ -877,8 +820,8 @@ function RegistrationPanel({
         <div className="empty-state compact-empty-state">
           <h2>No registrations match these filters</h2>
           <p>
-            This list only shows events that someone has registered for. Try All
-            Quarters, select another year, or use Reset Filters.
+            This list only shows events that someone has registered for. Try
+            All Years, select another year, or use Reset Filters.
           </p>
         </div>
       ) : null}
@@ -2254,7 +2197,6 @@ function compareRegistrationGroups(first, second) {
 function matchesScopeFilters(scope, filters) {
   return matchesScopeEventStatus(scope, filters.eventStatusFilter)
     && matchesScopeActivity(scope, filters.activityFilter)
-    && matchesScopeQuarter(scope, filters.quarterFilter)
     && matchesScopeYear(scope, filters.yearFilter);
 }
 
@@ -2269,12 +2211,8 @@ function matchesScopeActivity(scope, activityFilter) {
   return !activityFilter || getActivityFilterValue(scope.eventType) === activityFilter;
 }
 
-function matchesScopeQuarter(scope, quarterFilter) {
-  return matchesQuarterFilter(scope.eventDate, quarterFilter, scope.eventType);
-}
-
 function matchesScopeYear(scope, yearFilter) {
-  return matchesYearFilter(scope.eventDate, yearFilter, scope.eventType);
+  return matchesYearFilter(scope.eventDate, yearFilter);
 }
 
 function matchesEventStatus(event, statusFilter) {
@@ -2309,48 +2247,22 @@ export function getActivityFilterValue(eventType = '') {
   return '';
 }
 
-function matchesQuarterFilter(dateValue, quarterFilter, eventType = '') {
-  if (!quarterFilter) {
-    return true;
-  }
-
-  const quarterValue = getQuarterFilterValue(dateValue);
-
-  if (quarterValue) {
-    return quarterValue === quarterFilter;
-  }
-
-  return getActivityFilterValue(eventType) === 'Challenges';
-}
-
-function matchesYearFilter(dateValue, yearFilter, eventType = '') {
+// An event with no date cannot be placed in a year, so the choice is between
+// showing it under whichever year is selected and hiding it from every one.
+// Hiding it leaves clearing the year as the only way to reach it, and nothing
+// on screen says so: a Membership signup - which the event form deliberately
+// never asks a date for - was invisible in the default view with a live
+// registration sitting in it. Challenges used to be the one type carved out
+// here, by name; every dateless event has the same problem, so the carve-out
+// is about the missing date rather than the type that first hit it.
+function matchesYearFilter(dateValue, yearFilter) {
   if (!yearFilter) {
     return true;
   }
 
   const yearValue = getYearFilterValue(dateValue);
 
-  if (yearValue) {
-    return yearValue === yearFilter;
-  }
-
-  return getActivityFilterValue(eventType) === 'Challenges';
-}
-
-function getQuarterFilterValue(dateValue) {
-  if (!dateValue) {
-    return '';
-  }
-
-  const date = typeof dateValue.toDate === 'function'
-    ? dateValue.toDate()
-    : new Date(dateValue);
-
-  if (Number.isNaN(date.getTime())) {
-    return '';
-  }
-
-  return `Q${Math.floor(date.getMonth() / 3) + 1}`;
+  return !yearValue || yearValue === yearFilter;
 }
 
 function getYearFilterValue(dateValue) {

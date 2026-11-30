@@ -7,8 +7,8 @@ vi.mock('react-router-dom', () => ({
 }));
 
 // Every event falls on today, so they all land in whatever the panel's default
-// year/quarter filters resolve to at run time. This test is about which events
-// get a card at all and what their pills say, not about the date filters.
+// year filter resolves to at run time. This test is about which events get a
+// card at all and what their pills say, not about the date filter.
 const TODAY = new Date().toISOString().slice(0, 10);
 
 const EVENTS = [

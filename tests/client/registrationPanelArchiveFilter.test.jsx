@@ -7,8 +7,8 @@ vi.mock('react-router-dom', () => ({
 }));
 
 // Both events fall on today's own date, so they always land in whatever the
-// panel's default year/quarter filters resolve to at run time - this test
-// only cares about the Active/Archived split, not the date filters.
+// panel's default year filter resolves to at run time - this test only
+// cares about the Active/Archived split, not the date filter.
 const TODAY = new Date().toISOString().slice(0, 10);
 
 vi.mock('../../src/services/eventService.js', () => ({

@@ -2,19 +2,19 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // Arriving from an Events/Activities card's "Register A Member" shortcut names
-// one specific event. The quarter and year filters here default to TODAY's, and
+// one specific event. The year filter here defaults to the CURRENT year, and
 // groupedRegistrations only builds a group for an event that survives the
-// filters - so a shortcut to an event from an earlier quarter found no group,
+// filters - so a shortcut to an event from an earlier year found no group,
 // left the drilled-in view empty, and opened the Register A Member panel with
 // no event behind it. Submitting then threw "undefined is not an object
 // (evaluating 'a.id')" out of `eventId: event.id`, with the filled-in form
 // lost and nothing to tell the admin what went wrong.
 //
-// The event below is deliberately placed in a different quarter from today, so
-// the default filter WOULD hide it.
-const NOW = new Date();
-const OTHER_QUARTER_MONTH = (((Math.floor(NOW.getMonth() / 3) + 2) % 4) * 3) + 1;
-const OFF_QUARTER_DATE = `${NOW.getFullYear()}-${String(OTHER_QUARTER_MONTH + 1).padStart(2, '0')}-15`;
+// The event below is deliberately placed in an earlier year, so the default
+// filter WOULD hide it. It used to sit in another quarter of the current year,
+// which stopped proving anything the day the quarter buttons were removed -
+// the year filter let it through and the deep link had nothing to clear.
+const OFF_YEAR_DATE = `${new Date().getFullYear() - 1}-06-15`;
 
 vi.mock('react-router-dom', () => ({
   Link: ({ children, to }) => <a href={to}>{children}</a>
@@ -24,15 +24,15 @@ vi.mock('../../src/services/eventService.js', () => ({
   subscribeToAdminEvents: (onNext) => {
     onNext({
       docs: [{
-        id: 'evt-off-quarter',
+        id: 'evt-off-year',
         data: () => ({
           capacity: 10,
           cost: 25,
-          date: OFF_QUARTER_DATE,
+          date: OFF_YEAR_DATE,
           eventType: 'Workshop',
           isPaid: true,
           status: 'Published',
-          title: 'Off Quarter Workshop'
+          title: 'Off Year Workshop'
         })
       }]
     });
@@ -54,10 +54,10 @@ vi.mock('../../src/services/registrationService.js', () => ({
         id: 'reg-1',
         data: () => ({
           amountPaid: 25,
-          eventId: 'evt-off-quarter',
+          eventId: 'evt-off-year',
           name: 'Ada Lovelace',
           paymentStatus: 'Paid',
-          registrationDate: `${OFF_QUARTER_DATE}T12:00:00.000Z`,
+          registrationDate: `${OFF_YEAR_DATE}T12:00:00.000Z`,
           status: 'Registered'
         })
       }]
@@ -95,19 +95,19 @@ const { default: RegistrationPanel } = await import('../../src/components/admin/
 afterEach(cleanup);
 
 describe('a shortcut into one event ignores the date filters', () => {
-  it('finds an event from a different quarter than today', async () => {
+  it('finds an event from an earlier year than today', async () => {
     render(
       <RegistrationPanel
         canManageEvents
         canRegisterOthers
         currentUserProfile={{}}
-        initialEventId="evt-off-quarter"
+        initialEventId="evt-off-year"
       />
     );
 
     // The group was found, so the drilled-in view rendered its registrant.
-    // Under the current-quarter default this event has no group at all and
-    // this is "No matching events".
+    // Under the current-year default this event has no group at all and the
+    // list is empty instead.
     expect(await screen.findByText('Ada Lovelace')).toBeTruthy();
   });
 
@@ -117,7 +117,7 @@ describe('a shortcut into one event ignores the date filters', () => {
         canManageEvents
         canRegisterOthers
         currentUserProfile={{}}
-        initialEventId="evt-off-quarter"
+        initialEventId="evt-off-year"
         initialRegisterMemberOpen
       />
     );
@@ -142,7 +142,7 @@ describe('a shortcut into one event ignores the date filters', () => {
     );
 
     // No group matches that id, so the panel falls back to its event list.
-    await screen.findByText('Off Quarter Workshop');
+    await screen.findByText('Off Year Workshop');
 
     expect(screen.queryByRole('heading', { name: 'Register A Member' })).toBeNull();
   });
