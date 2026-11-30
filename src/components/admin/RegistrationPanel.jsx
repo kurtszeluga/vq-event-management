@@ -279,39 +279,21 @@ function RegistrationPanel({
 
     return { byEmail, byId };
   }, [users]);
-  const filteredEvents = useMemo(
-    () =>
-      events.filter((event) => {
-        if (!matchesEventStatus(event, eventStatusFilter)) {
-          return false;
-        }
-
-        if (
-          activityFilter
-          && getActivityFilterValue(event.eventType) !== activityFilter
-        ) {
-          return false;
-        }
-
-        if (
-          quarterFilter
-          && getQuarterFilterValue(event.date) !== quarterFilter
-        ) {
-          return false;
-        }
-
-        if (
-          yearFilter
-          && getYearFilterValue(event.date) !== yearFilter
-        ) {
-          return false;
-        }
-
-        return true;
-      }),
-    [activityFilter, eventStatusFilter, events, quarterFilter, yearFilter]
-  );
-  const groupedRegistrations = useMemo(() => {
+  // One entry per event that has at least one registration record, whatever
+  // that record's status. This card lists registrations, so an event nobody
+  // has signed up for has nothing to show here: it used to get a card anyway,
+  // with every pill reading zero, and those empty cards buried the events that
+  // did have registrations. An event whose only registrations are cancelled
+  // still belongs - the registration happened, and a refund may still be owed.
+  //
+  // The event document may be gone (deleted outright rather than archived), so
+  // each entry carries the type and date the filters read, taken from the event
+  // when it exists and from the registration's own copy of them when it does
+  // not. Every filter, every filter-button count and the card list itself now
+  // work from this one list, which is what stopped the counts and the cards
+  // from disagreeing: they used to apply the filters in two different places,
+  // with two different date rules.
+  const registrationScopes = useMemo(() => {
     const groups = new Map();
 
     registrations.filter(Boolean).forEach((registration) => {
@@ -320,240 +302,165 @@ function RegistrationPanel({
       }
 
       const existing = groups.get(registration.eventId) || [];
+
       existing.push(registration);
       groups.set(registration.eventId, existing);
     });
 
-    const groupEventIds = new Set(filteredEvents.map((event) => event.id));
+    return [...groups.entries()].map(([eventId, eventRegistrations]) => {
+      const event = eventMap.get(eventId) || null;
+      const snapshot = eventRegistrations[0] || {};
 
-    registrations.filter(Boolean).forEach((registration) => {
-      if (!registration.eventId || groupEventIds.has(registration.eventId)) {
-        return;
-      }
-
-      const event = eventMap.get(registration.eventId);
-
-      // Only enforced when the event doc still exists - a registration whose
-      // event was deleted (not archived) has no status to check and keeps
-      // showing under every filter, matching prior behavior.
-      if (event && !matchesEventStatus(event, eventStatusFilter)) {
-        return;
-      }
-
-      const eventType = event?.eventType || registration.eventType || '';
-      const eventDate = event?.date || registration.eventDate;
-
-      if (
-        activityFilter
-        && getActivityFilterValue(eventType) !== activityFilter
-      ) {
-        return;
-      }
-
-      if (
-        quarterFilter
-        && !matchesQuarterFilter(eventDate, quarterFilter, eventType)
-      ) {
-        return;
-      }
-
-      if (
-        yearFilter
-        && !matchesYearFilter(eventDate, yearFilter, eventType)
-      ) {
-        return;
-      }
-
-      groupEventIds.add(registration.eventId);
+      return {
+        event,
+        eventDate: event?.date || snapshot.eventDate || '',
+        eventId,
+        eventType: event?.eventType || snapshot.eventType || '',
+        registrations: eventRegistrations,
+        snapshot
+      };
     });
-
-    return [...groupEventIds]
-      .map((eventId) => {
-        const event = eventMap.get(eventId);
-        const eventRegistrations = groups.get(eventId) || [];
-        const counts = eventRegistrations.reduce(reduceRegistrationCounts, createEmptyRegistrationCounts());
-        const displayRegistrations = combineRegistrationsByRegistrant(eventRegistrations);
-        const displayCounts = displayRegistrations.reduce(reduceRegistrationCounts, createEmptyRegistrationCounts());
-
-        return {
-          counts,
-          displayCounts,
-          displayRegistrationCount: displayRegistrations.length,
-          event,
-          eventId,
-          // Counted off the raw records rather than derived from `counts`
-          // above, which deliberately double-counts a Registered cash/check
-          // row (see reduceRegistrationCounts) and would report events full
-          // that are not. Raw rather than combined, matching the server: it
-          // counts registration documents, so two records for one person hold
-          // two seats there and must here too.
-          seatsTaken: eventRegistrations.filter(holdsSeat).length,
-          rawRegistrationCount: eventRegistrations.length,
-          snapshot: eventRegistrations[0] || {},
-          registrations: eventRegistrations.sort(compareRegistrationDates),
-          totalPaid: getTotalPaidAmount(eventRegistrations)
-        };
-      })
-      .sort((first, second) => {
-        const firstDate = getEventSortValue(first.event, first.snapshot);
-        const secondDate = getEventSortValue(second.event, second.snapshot);
-
-        if (firstDate !== secondDate) {
-          return secondDate - firstDate;
-        }
-
-        return getEventDisplayTitle(first.event, first.eventId).localeCompare(
-          getEventDisplayTitle(second.event, second.eventId)
-        );
-      });
-  }, [activityFilter, eventMap, eventStatusFilter, filteredEvents, quarterFilter, registrations, yearFilter]);
+  }, [eventMap, registrations]);
+  const groupedRegistrations = useMemo(
+    () => registrationScopes
+      .filter((scope) => matchesScopeFilters(scope, {
+        activityFilter,
+        eventStatusFilter,
+        quarterFilter,
+        yearFilter
+      }))
+      .map(buildRegistrationGroup)
+      .sort(compareRegistrationGroups),
+    [activityFilter, eventStatusFilter, quarterFilter, registrationScopes, yearFilter]
+  );
+  // Each filter button reports how many cards pressing it would show, so it is
+  // counted with every OTHER filter applied and its own left out. The three
+  // count passes used to ignore the filters they are not about - the activity
+  // and quarter tallies counted archived events while the list showed only
+  // active ones - which is why a button could read (12) above three cards.
   const eventStatusCounts = useMemo(() => {
     const counts = Object.fromEntries(EVENT_STATUS_FILTERS.map((filter) => [filter, 0]));
 
-    events.forEach((event) => {
+    registrationScopes.forEach((scope) => {
+      if (
+        !matchesScopeActivity(scope, activityFilter)
+        || !matchesScopeQuarter(scope, quarterFilter)
+        || !matchesScopeYear(scope, yearFilter)
+      ) {
+        return;
+      }
+
       EVENT_STATUS_FILTERS.forEach((filter) => {
-        if (matchesEventStatus(event, filter)) {
+        if (matchesScopeEventStatus(scope, filter)) {
           counts[filter] += 1;
         }
       });
     });
 
     return counts;
-  }, [events]);
+  }, [activityFilter, quarterFilter, registrationScopes, yearFilter]);
   const activityCounts = useMemo(() => {
     const counts = Object.fromEntries(ACTIVITY_FILTERS.map((filter) => [filter, 0]));
-    const eventIdsByFilter = Object.fromEntries(ACTIVITY_FILTERS.map((filter) => [filter, new Set()]));
 
-    events.forEach((event) => {
-      const eventDate = event.date;
-
-      if (yearFilter && getYearFilterValue(eventDate) !== yearFilter) {
+    registrationScopes.forEach((scope) => {
+      if (
+        !matchesScopeEventStatus(scope, eventStatusFilter)
+        || !matchesScopeQuarter(scope, quarterFilter)
+        || !matchesScopeYear(scope, yearFilter)
+      ) {
         return;
       }
 
-      if (quarterFilter && getQuarterFilterValue(eventDate) !== quarterFilter) {
-        return;
+      const filterValue = getActivityFilterValue(scope.eventType);
+
+      // Business Listing, For Sale and Other map to '' deliberately: they have
+      // no button, so they are counted by none of them and show only in the
+      // unfiltered view.
+      if (filterValue && filterValue in counts) {
+        counts[filterValue] += 1;
       }
-
-      const filterValue = getActivityFilterValue(event.eventType);
-
-      if (filterValue && eventIdsByFilter[filterValue]) {
-        eventIdsByFilter[filterValue].add(event.id);
-      }
-    });
-
-    registrations.filter(Boolean).forEach((registration) => {
-      if (!registration.eventId) {
-        return;
-      }
-
-      const event = eventMap.get(registration.eventId);
-      const eventType = event?.eventType || registration.eventType || '';
-      const eventDate = event?.date || registration.eventDate;
-
-      if (yearFilter && !matchesYearFilter(eventDate, yearFilter, eventType)) {
-        return;
-      }
-
-      if (quarterFilter && !matchesQuarterFilter(eventDate, quarterFilter, eventType)) {
-        return;
-      }
-
-      const filterValue = getActivityFilterValue(eventType);
-
-      if (filterValue && eventIdsByFilter[filterValue]) {
-        eventIdsByFilter[filterValue].add(registration.eventId);
-      }
-    });
-
-    Object.entries(eventIdsByFilter).forEach(([filter, eventIds]) => {
-      counts[filter] = eventIds.size;
     });
 
     return counts;
-  }, [eventMap, events, quarterFilter, registrations, yearFilter]);
+  }, [eventStatusFilter, quarterFilter, registrationScopes, yearFilter]);
   const quarterCounts = useMemo(() => {
     const counts = Object.fromEntries(QUARTER_FILTERS.map((filter) => [filter.value, 0]));
-    const eventIdsByFilter = Object.fromEntries(QUARTER_FILTERS.map((filter) => [filter.value, new Set()]));
 
-    events.forEach((event) => {
+    registrationScopes.forEach((scope) => {
       if (
-        activityFilter
-        && getActivityFilterValue(event.eventType) !== activityFilter
+        !matchesScopeEventStatus(scope, eventStatusFilter)
+        || !matchesScopeActivity(scope, activityFilter)
+        || !matchesScopeYear(scope, yearFilter)
       ) {
         return;
       }
 
-      const eventDate = event.date;
-
-      if (yearFilter && getYearFilterValue(eventDate) !== yearFilter) {
-        return;
-      }
-
-      const filterValue = getQuarterFilterValue(eventDate);
-
-      if (filterValue && eventIdsByFilter[filterValue]) {
-        eventIdsByFilter[filterValue].add(event.id);
-        eventIdsByFilter[''].add(event.id);
-      }
-    });
-
-    registrations.filter(Boolean).forEach((registration) => {
-      if (!registration.eventId) {
-        return;
-      }
-
-      const event = eventMap.get(registration.eventId);
-
-      if (
-        activityFilter
-        && getActivityFilterValue(event?.eventType || registration.eventType || '') !== activityFilter
-      ) {
-        return;
-      }
-
-      const eventType = event?.eventType || registration.eventType || '';
-      const eventDate = event?.date || registration.eventDate;
-
-      if (yearFilter && !matchesYearFilter(eventDate, yearFilter, eventType)) {
-        return;
-      }
-
-      const filterValue = getQuarterFilterValue(eventDate);
-
-      if (filterValue && eventIdsByFilter[filterValue]) {
-        eventIdsByFilter[filterValue].add(registration.eventId);
-        eventIdsByFilter[''].add(registration.eventId);
-      }
-    });
-
-    Object.entries(eventIdsByFilter).forEach(([filter, eventIds]) => {
-      counts[filter] = eventIds.size;
+      // Asked of each quarter in turn rather than derived from the event's own
+      // quarter, because a dateless Challenge matches every quarter (see
+      // matchesQuarterFilter) and so appears under all four. All Quarters is
+      // the '' entry, which matches everything in scope - it used to be built
+      // only from events that had a date, so a Challenge was missing from the
+      // one count that was meant to include everything.
+      QUARTER_FILTERS.forEach((filter) => {
+        if (matchesScopeQuarter(scope, filter.value)) {
+          counts[filter.value] += 1;
+        }
+      });
     });
 
     return counts;
-  }, [activityFilter, eventMap, events, registrations, yearFilter]);
+  }, [activityFilter, eventStatusFilter, registrationScopes, yearFilter]);
   const yearOptions = useMemo(() => {
     const years = new Set();
 
-    events.forEach((event) => {
-      const year = getYearFilterValue(event.date);
+    registrationScopes.forEach((scope) => {
+      const year = getYearFilterValue(scope.eventDate);
 
       if (year) {
         years.add(year);
       }
     });
 
+    // Keeps whatever year is selected on the list even when nothing is
+    // registered in it, so the control never displays a value it does not
+    // offer - the default is the current year, which may well be empty.
+    if (yearFilter) {
+      years.add(yearFilter);
+    }
+
     return [...years].sort((first, second) => Number(second) - Number(first));
-  }, [events]);
+  }, [registrationScopes, yearFilter]);
   const selectedRegistration = useMemo(
     () => registrations.find((registration) => registration.id === selectedRegistrationId) || null,
     [registrations, selectedRegistrationId]
   );
-  const selectedEventGroup = useMemo(
-    () => groupedRegistrations.find((group) => group.eventId === selectedEventId) || null,
-    [groupedRegistrations, selectedEventId]
-  );
+  // A deep link, or the Events/Activities shortcut, can name an event with no
+  // registrations yet - exactly the event the card list now leaves out. The
+  // drilled-in view still has to open for it, because Register A Member lives
+  // there and a first registration has to come from somewhere. Built straight
+  // from the event document in that case, with no registrations in it.
+  const selectedEventGroup = useMemo(() => {
+    if (!selectedEventId) {
+      return null;
+    }
+
+    const grouped = groupedRegistrations.find((group) => group.eventId === selectedEventId);
+
+    if (grouped) {
+      return grouped;
+    }
+
+    const event = eventMap.get(selectedEventId);
+
+    return event
+      ? buildRegistrationGroup({
+        event,
+        eventId: selectedEventId,
+        registrations: [],
+        snapshot: {}
+      })
+      : null;
+  }, [eventMap, groupedRegistrations, selectedEventId]);
   const selectedDisplayRegistrations = useMemo(
     () => sortRegistrationsForDisplay(
       combineRegistrationsByRegistrant(selectedEventGroup?.registrations || []),
@@ -901,7 +808,7 @@ function RegistrationPanel({
           <span>
             {selectedEventGroup
               ? `${selectedDisplayRegistrations.length} registrants shown`
-              : `${groupedRegistrations.length} events shown`}
+              : `${groupedRegistrations.length} event${groupedRegistrations.length === 1 ? '' : 's'} with registrations`}
           </span>
         </div>
       </div>
@@ -968,8 +875,11 @@ function RegistrationPanel({
       {successMessage ? <p className="form-success">{successMessage}</p> : null}
       {!groupedRegistrations.length ? (
         <div className="empty-state compact-empty-state">
-          <h2>No matching events</h2>
-          <p>Try All Quarters, select another year, or use Reset Filters.</p>
+          <h2>No registrations match these filters</h2>
+          <p>
+            This list only shows events that someone has registered for. Try All
+            Quarters, select another year, or use Reset Filters.
+          </p>
         </div>
       ) : null}
       <div className="registration-admin-list">
@@ -984,20 +894,26 @@ function RegistrationPanel({
                   <span className={registrationStatusPill.className}>
                     {registrationStatusPill.label}
                   </span>
-                  <span className={getStatPillClass(getCapacitySummaryCount(group.event, group.displayCounts.registered))}>
-                    {getCapacitySummary(group.event, group.displayCounts.registered)}
+                  {/* Seats held, the same figure that decides whether the
+                      event is full and whether the waitlist opens (holdsSeat
+                      over the raw records). It used to read the combined
+                      Registered tally, which counts something else: a card
+                      could say seats were open on an event that was refusing
+                      registrations as full. */}
+                  <span className={getStatPillClass(getCapacitySummaryCount(group.event, group.seatsTaken))}>
+                    {getCapacitySummary(group.event, group.seatsTaken)}
                   </span>
-                  <span className={getStatPillClass(group.displayCounts.registered)}>
-                    {group.displayCounts.registered} Registered
+                  <span className={getStatPillClass(group.counts.registered)}>
+                    {group.counts.registered} Registered
                   </span>
-                  <span className={getStatPillClass(group.displayCounts.pendingPayment)}>
-                    {group.displayCounts.pendingPayment} Pending Payment
+                  <span className={getStatPillClass(group.counts.pendingPayment)}>
+                    {group.counts.pendingPayment} Pending Payment
                   </span>
-                  <span className={getStatPillClass(group.displayCounts.waitlisted)}>
-                    {group.displayCounts.waitlisted} Waitlisted
+                  <span className={getStatPillClass(group.counts.waitlisted)}>
+                    {group.counts.waitlisted} Waitlisted
                   </span>
-                  <span className={getStatPillClass(group.displayCounts.cancelled)}>
-                    {group.displayCounts.cancelled} Cancelled
+                  <span className={getStatPillClass(group.counts.cancelled)}>
+                    {group.counts.cancelled} Cancelled
                   </span>
                   {group.event?.isPaid ? (
                     <span className={getStatPillClass(group.totalPaid)}>
@@ -1019,7 +935,7 @@ function RegistrationPanel({
                   <EventInfoPills
                     event={group.event}
                     registrationSnapshot={group.snapshot}
-                    registeredCount={group.displayCounts.registered}
+                    registeredCount={group.seatsTaken}
                     showCapacity={false}
                   />
                 </div>
@@ -1086,7 +1002,7 @@ function RegistrationPanel({
                   <EventInfoPills
                     event={group.event}
                     registrationSnapshot={group.snapshot}
-                    registeredCount={group.displayCounts.registered}
+                    registeredCount={group.seatsTaken}
                   />
                 </div>
               </div>
@@ -2286,6 +2202,79 @@ function shouldInitiateSquareRefund(registration, paymentStatus, paymentSettings
 
 function normalizePaymentMethod(method) {
   return method === 'None' ? '' : method || '';
+}
+
+// Builds the card's own view of one event's registrations. Split out of the
+// grouping memo so the drilled-in view can build a group for an event with no
+// registrations at all, which that memo deliberately no longer produces.
+function buildRegistrationGroup(scope) {
+  const eventRegistrations = scope.registrations || [];
+  // Per registration RECORD, not per registrant. The card's kicker already
+  // reports both figures ("4 registrants (5 records)"), and combining first -
+  // which is what these pills used to count - meant a member who cancelled and
+  // then registered again collapsed into their Registered record alone, so the
+  // card read 0 Cancelled with a cancelled record sitting right there in it.
+  const counts = eventRegistrations.reduce(reduceRegistrationCounts, createEmptyRegistrationCounts());
+  const displayRegistrations = combineRegistrationsByRegistrant(eventRegistrations);
+
+  return {
+    counts,
+    displayRegistrationCount: displayRegistrations.length,
+    event: scope.event || null,
+    eventId: scope.eventId,
+    // Counted off the raw records with holdsSeat rather than derived from
+    // `counts` above, which deliberately double-counts a Registered cash/check
+    // row (see reduceRegistrationCounts) and would report events full that are
+    // not. Raw rather than combined, matching the server: it counts
+    // registration documents, so two records for one person hold two seats
+    // there and must here too.
+    seatsTaken: eventRegistrations.filter(holdsSeat).length,
+    rawRegistrationCount: eventRegistrations.length,
+    snapshot: scope.snapshot || eventRegistrations[0] || {},
+    // Copied before sorting: the scope's own array is memoized and shared with
+    // every count pass, so sorting it in place would reorder their input too.
+    registrations: [...eventRegistrations].sort(compareRegistrationDates),
+    totalPaid: getTotalPaidAmount(eventRegistrations)
+  };
+}
+
+function compareRegistrationGroups(first, second) {
+  const firstDate = getEventSortValue(first.event, first.snapshot);
+  const secondDate = getEventSortValue(second.event, second.snapshot);
+
+  if (firstDate !== secondDate) {
+    return secondDate - firstDate;
+  }
+
+  return getEventDisplayTitle(first.event, first.eventId).localeCompare(
+    getEventDisplayTitle(second.event, second.eventId)
+  );
+}
+
+function matchesScopeFilters(scope, filters) {
+  return matchesScopeEventStatus(scope, filters.eventStatusFilter)
+    && matchesScopeActivity(scope, filters.activityFilter)
+    && matchesScopeQuarter(scope, filters.quarterFilter)
+    && matchesScopeYear(scope, filters.yearFilter);
+}
+
+// A registration whose event document was deleted outright has no status to
+// check, so it stays visible under either filter rather than vanishing from
+// both - matching the behavior this list has always had for those records.
+function matchesScopeEventStatus(scope, statusFilter) {
+  return scope.event ? matchesEventStatus(scope.event, statusFilter) : true;
+}
+
+function matchesScopeActivity(scope, activityFilter) {
+  return !activityFilter || getActivityFilterValue(scope.eventType) === activityFilter;
+}
+
+function matchesScopeQuarter(scope, quarterFilter) {
+  return matchesQuarterFilter(scope.eventDate, quarterFilter, scope.eventType);
+}
+
+function matchesScopeYear(scope, yearFilter) {
+  return matchesYearFilter(scope.eventDate, yearFilter, scope.eventType);
 }
 
 function matchesEventStatus(event, statusFilter) {
