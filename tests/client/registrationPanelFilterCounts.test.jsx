@@ -122,6 +122,40 @@ describe('Registrations filter counts', () => {
     expect(cardTitles()).toEqual(['Guild Membership']);
   });
 
+  it('counts the Other-type event under the Other button', async () => {
+    const user = userEvent.setup();
+    render(<RegistrationPanel canManageEvents currentUserProfile={{}} />);
+
+    await user.click(button(/^Archived/));
+
+    // The report behind this: two archived cards above a single Programs (1),
+    // because the Other-type event was counted by no button at all. The row
+    // now accounts for both.
+    expect(button('Programs (1)')).toBeTruthy();
+    expect(button('Other (1)')).toBeTruthy();
+
+    await user.click(button(/^Other/));
+
+    expect(cardTitles()).toEqual(['Archived Other']);
+  });
+
+  // The catch-all must not widen what a scoped admin sees: 'Other' is a filter
+  // value now, but it is not in their allowed list, so those events stay out.
+  it('keeps Other-type events away from a Programs-only admin', async () => {
+    render(
+      <RegistrationPanel
+        allowedActivityFilters={['Programs']}
+        canManageEvents
+        currentUserProfile={{}}
+      />
+    );
+
+    await userEvent.setup().click(button(/^Archived/));
+
+    expect(cardTitles()).toEqual(['Archived Class']);
+    expect(screen.queryByRole('button', { name: /^Other/ })).toBeNull();
+  });
+
   it('still narrows the activity counts to the selected status', async () => {
     const user = userEvent.setup();
     render(<RegistrationPanel canManageEvents currentUserProfile={{}} />);

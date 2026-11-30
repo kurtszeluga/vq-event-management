@@ -42,16 +42,23 @@ const REGISTRATION_STATUS_FILTERS = ['All', 'Pending Payment', 'Registered', 'Wa
 const PAYMENT_STATUS_FILTERS = ['All', 'Pending', 'Paid', 'Refund Pending', 'Refunded', 'Failed', 'Waived', 'No Charge'];
 const EVENT_STATUS_FILTERS = ['Active', 'Archived'];
 const MANUAL_PAYMENT_METHOD_OPTIONS = ['Cash', 'Check'];
-// Membership is last because it is the one that is not an activity. It still
-// belongs here: without a filter of its own it matched no button at all, so
-// picking any filter hid it and there was no way to ask for only it.
-export const ACTIVITY_FILTERS = ['Programs', 'Workshops', 'Retreat', 'Challenges', 'Membership'];
+// Membership and Other come last, after the four real activities, because
+// neither is one. Both still belong here: a type with no button of its own
+// matched none of them, so picking any filter hid it and nothing selected it.
+//
+// Other is the catch-all - Business Listing, For Sale, Other, and any type
+// added later before anyone maps it. It earns a button for the same reason
+// Membership did, and for one more: without it the row's counts came to less
+// than the list, with no way to tell which card was unaccounted for. Two
+// archived events with one Programs (1) beside them reads as a miscount.
+export const ACTIVITY_FILTERS = ['Programs', 'Workshops', 'Retreat', 'Challenges', 'Membership', 'Other'];
 const DEFAULT_YEAR_FILTER = String(new Date().getFullYear());
 
-// null means unrestricted. It cannot default to ACTIVITY_FILTERS, because
-// Business Listing, For Sale and Other map to '' deliberately - they have no
-// filter button and appear only in the unfiltered view - so a list of the five
-// buttons would quietly drop them for everybody.
+// null means unrestricted, and stays null rather than defaulting to
+// ACTIVITY_FILTERS: the two are equivalent now that every type maps to a
+// button, so the shorter one that cannot fall out of step with that list wins.
+// An admin scoped to Programs still never sees an Other-type event - 'Other'
+// is simply not in their allowed list.
 function isActivityInScope(eventType, allowedActivityFilters) {
   return !allowedActivityFilters
     || allowedActivityFilters.includes(getActivityFilterValue(eventType));
@@ -354,14 +361,9 @@ function RegistrationPanel({
 
       const filterValue = getActivityFilterValue(scope.eventType);
 
-      // Business Listing, For Sale and Other map to '' deliberately: they have
-      // no button, so they are counted by none of them and show only in the
-      // unfiltered view.
-      if (!filterValue) {
-        return;
-      }
-
       EVENT_STATUS_FILTERS.forEach((status) => {
+        // The `in` check is the guard for a mapping added without a button to
+        // put it under; getActivityFilterValue itself always names one.
         if (matchesScopeEventStatus(scope, status) && filterValue in byStatus[status]) {
           byStatus[status][filterValue] += 1;
         }
@@ -2274,9 +2276,11 @@ export function getActivityFilterValue(eventType = '') {
     return 'Membership';
   }
 
-  // Business Listing, For Sale and Other still fall through deliberately -
-  // they have no button, so they appear only in the unfiltered view.
-  return '';
+  // Business Listing, For Sale and the literal 'Other' land here, and so does
+  // a type nobody has mapped yet (or a missing one). A catch-all rather than
+  // '' so that every event with a registration is counted by exactly one
+  // button and the row adds up to the list.
+  return 'Other';
 }
 
 // An event with no date cannot be placed in a year, so the choice is between

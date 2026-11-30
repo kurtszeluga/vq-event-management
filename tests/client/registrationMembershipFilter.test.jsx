@@ -4,6 +4,7 @@ vi.mock('../../src/lib/firebase.js', () => ({ auth: {}, db: {}, firebaseConfigur
 
 const { ACTIVITY_FILTERS, getActivityFilterValue } =
   await import('../../src/components/admin/RegistrationPanel.jsx');
+const { EVENT_TYPES } = await import('../../src/data/eventOptions.js');
 
 describe('the Registrations activity filters', () => {
   // Reported from the page: a Membership event was listed, but there was no
@@ -20,15 +21,17 @@ describe('the Registrations activity filters', () => {
 
   // The invariant underneath both: a button that matches no event type would
   // always read (0), and an event type matching no button is unreachable.
-  it('leaves no button without a type and no counted type without a button', () => {
-    const mapped = new Set(
-      ['Class (Half Day)', 'Class (Full Day)', 'Workshop', 'Retreat', 'Lecture',
-        'Challenges', 'Membership']
-        .map((eventType) => getActivityFilterValue(eventType))
-    );
+  // Checked against the real type list rather than a copy of it, so adding a
+  // type without mapping it fails here.
+  it('leaves no button without a type and no type without a button', () => {
+    const mapped = EVENT_TYPES.map((eventType) => getActivityFilterValue(eventType));
 
     for (const filter of ACTIVITY_FILTERS) {
-      expect(mapped.has(filter)).toBe(true);
+      expect(mapped).toContain(filter);
+    }
+
+    for (const filter of mapped) {
+      expect(ACTIVITY_FILTERS).toContain(filter);
     }
   });
 
@@ -39,11 +42,23 @@ describe('the Registrations activity filters', () => {
     expect(getActivityFilterValue('Challenge')).toBe('Challenges');
   });
 
-  // Deliberate, and recorded so it is not mistaken for the same bug: these
-  // have no button, so they appear only in the unfiltered view.
-  it('leaves Business Listing, For Sale and Other unfiltered', () => {
+  // These used to map to '' deliberately - no button, visible only in the
+  // unfiltered view. That left the activity row's counts adding up to less
+  // than the list: two archived events with Programs (1) beside them, and
+  // nothing to say which card was in neither tally.
+  it('gathers Business Listing, For Sale and Other under one button', () => {
     for (const eventType of ['Business Listing', 'For Sale', 'Other']) {
-      expect(getActivityFilterValue(eventType)).toBe('');
+      expect(getActivityFilterValue(eventType)).toBe('Other');
     }
+
+    expect(ACTIVITY_FILTERS).toContain('Other');
+  });
+
+  // A type nobody has mapped, and a missing one, are countable rather than
+  // invisible - the same reasoning as above, applied to whatever comes next.
+  it('puts an unmapped or missing type under Other too', () => {
+    expect(getActivityFilterValue('Sew-In')).toBe('Other');
+    expect(getActivityFilterValue('')).toBe('Other');
+    expect(getActivityFilterValue(undefined)).toBe('Other');
   });
 });
