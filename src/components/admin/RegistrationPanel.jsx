@@ -311,30 +311,20 @@ function RegistrationPanel({
       };
     });
   }, [eventMap, registrations]);
-  const groupedRegistrations = useMemo(
-    () => registrationScopes
-      .filter((scope) => matchesScopeFilters(scope, {
-        activityFilter,
-        eventStatusFilter,
-        yearFilter
-      }))
-      .map(buildRegistrationGroup)
-      .sort(compareRegistrationGroups),
-    [activityFilter, eventStatusFilter, registrationScopes, yearFilter]
-  );
-  // Each filter button reports how many cards pressing it would show, so it is
-  // counted with every OTHER filter applied and its own left out. These count
-  // passes used to ignore the filters they are not about - the activity tally
-  // counted archived events while the list showed only active ones - which is
-  // why a button could read (12) above three cards.
+  // The counts read top-down, the way the rows are stacked: the status row is
+  // the scope, the activity row narrows inside the status you are on, and the
+  // year applies to both.
+  //
+  // So Active/Archived deliberately ignore the activity row. Counting them
+  // with it applied was consistent in its own way - every button reported
+  // exactly what pressing it would show - but it meant the TOP row moved when
+  // you touched the row beneath it: picking Membership turned Archived (2)
+  // into Archived (0), which reads as the filters miscounting.
   const eventStatusCounts = useMemo(() => {
     const counts = Object.fromEntries(EVENT_STATUS_FILTERS.map((filter) => [filter, 0]));
 
     registrationScopes.forEach((scope) => {
-      if (
-        !matchesScopeActivity(scope, activityFilter)
-        || !matchesScopeYear(scope, yearFilter)
-      ) {
+      if (!matchesScopeYear(scope, yearFilter)) {
         return;
       }
 
@@ -346,15 +336,19 @@ function RegistrationPanel({
     });
 
     return counts;
-  }, [activityFilter, registrationScopes, yearFilter]);
-  const activityCounts = useMemo(() => {
-    const counts = Object.fromEntries(ACTIVITY_FILTERS.map((filter) => [filter, 0]));
+  }, [registrationScopes, yearFilter]);
+  // Held per status rather than for the selected one alone, so changing the
+  // status can tell whether the activity already chosen still has anything
+  // under it - without that, switching to Archived left Membership selected
+  // and reading (0) above an empty list, and nothing said why.
+  const activityCountsByStatus = useMemo(() => {
+    const byStatus = Object.fromEntries(EVENT_STATUS_FILTERS.map((status) => [
+      status,
+      Object.fromEntries(ACTIVITY_FILTERS.map((filter) => [filter, 0]))
+    ]));
 
     registrationScopes.forEach((scope) => {
-      if (
-        !matchesScopeEventStatus(scope, eventStatusFilter)
-        || !matchesScopeYear(scope, yearFilter)
-      ) {
+      if (!matchesScopeYear(scope, yearFilter)) {
         return;
       }
 
@@ -363,13 +357,40 @@ function RegistrationPanel({
       // Business Listing, For Sale and Other map to '' deliberately: they have
       // no button, so they are counted by none of them and show only in the
       // unfiltered view.
-      if (filterValue && filterValue in counts) {
-        counts[filterValue] += 1;
+      if (!filterValue) {
+        return;
       }
+
+      EVENT_STATUS_FILTERS.forEach((status) => {
+        if (matchesScopeEventStatus(scope, status) && filterValue in byStatus[status]) {
+          byStatus[status][filterValue] += 1;
+        }
+      });
     });
 
-    return counts;
-  }, [eventStatusFilter, registrationScopes, yearFilter]);
+    return byStatus;
+  }, [registrationScopes, yearFilter]);
+  const activityCounts = activityCountsByStatus[eventStatusFilter]
+    || Object.fromEntries(ACTIVITY_FILTERS.map((filter) => [filter, 0]));
+  // An activity with nothing under the current status is not applied, however
+  // it got selected - a live Firestore update can empty one out from under the
+  // admin. Derived rather than written back to state, so the button it belongs
+  // to deselects and disables in the same render that empties it, and the list
+  // can never show nothing while a filter sits selected above it reading (0).
+  const effectiveActivityFilter = activityFilter && activityCounts[activityFilter]
+    ? activityFilter
+    : '';
+  const groupedRegistrations = useMemo(
+    () => registrationScopes
+      .filter((scope) => matchesScopeFilters(scope, {
+        activityFilter: effectiveActivityFilter,
+        eventStatusFilter,
+        yearFilter
+      }))
+      .map(buildRegistrationGroup)
+      .sort(compareRegistrationGroups),
+    [effectiveActivityFilter, eventStatusFilter, registrationScopes, yearFilter]
+  );
   const yearOptions = useMemo(() => {
     const years = new Set();
 
@@ -487,6 +508,13 @@ function RegistrationPanel({
     setEventStatusFilter(nextFilter);
     setSelectedEventId('');
     setExpandedRegistrationId('');
+
+    // Cleared for real, not just ignored for this render: left in place it
+    // would spring back the moment the admin returned to the status it does
+    // have matches under, which reads as the filter re-selecting itself.
+    if (activityFilter && !activityCountsByStatus[nextFilter]?.[activityFilter]) {
+      setActivityFilter('');
+    }
   }
 
   function handleActivityFilter(nextFilter) {
@@ -784,8 +812,12 @@ function RegistrationPanel({
       <div className="registration-activity-filters" aria-label="Registration activity filters">
         {visibleActivityFilters.map((filter) => (
           <button
-            className={`status-filter-button${activityFilter === filter ? ' active' : ''}`}
+            className={`status-filter-button${effectiveActivityFilter === filter ? ' active' : ''}`}
+            disabled={!activityCounts[filter]}
             key={filter}
+            title={activityCounts[filter]
+              ? undefined
+              : `No ${filter} registrations under the current filters`}
             type="button"
             onClick={() => handleActivityFilter(filter)}
           >

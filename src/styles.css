@@ -3785,6 +3785,11 @@ div.csv-preview-warning {
   padding: 11px 16px;
 }
 
+.status-filter-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 .status-filter-button.active {
   background: #14565f;
   border-color: #14565f;
