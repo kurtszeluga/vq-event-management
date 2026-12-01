@@ -3,7 +3,7 @@ import { getAuth } from 'firebase/auth';
 import {
   initializeFirestore,
   persistentLocalCache,
-  persistentMultipleTabManager
+  persistentSingleTabManager
 } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
@@ -34,9 +34,23 @@ export const auth = app ? getAuth(app) : null;
 // a meeting hall with bad wifi. Reads still go to the server first when there
 // is one, so this does not serve stale data to someone who is online.
 //
-// The multi-tab manager because the admin screens get opened in several tabs at
-// once; the single-tab default gives persistence to whichever tab asked first
-// and leaves the rest on memory.
+// Single tab, not multiple, and this is the whole reason:
+//
+// persistentMultipleTabManager shipped here first, so that several admin tabs
+// could share one cache. On 2026-12-01, within hours, Safari on macOS showed
+// empty lists across the site - no error, no failed request, every query simply
+// never answering - and quitting and relaunching Safari put it right. That is
+// the signature of its coordination lease. The tabs share the cache by electing
+// one owner in IndexedDB, and Safari freezes background tabs aggressively
+// enough that the owner can stop answering without releasing anything; the
+// remaining tabs then wait for a lease that is never coming back. Nothing
+// surfaces, because from the app's side the query is merely slow.
+//
+// The single-tab manager has no lease to get stuck on. The cost is that a
+// second tab of the same site gets no persistence and quietly runs on memory,
+// which is a far better failure than a page that renders nothing. It also costs
+// the installed app nothing at all: a standalone home screen app is one tab by
+// definition, and the offline behaviour this was added for is entirely its.
 //
 // initializeFirestore has to run before anything calls getFirestore on this
 // app, so this is the only place Firestore is started. Where IndexedDB is
@@ -45,7 +59,7 @@ export const auth = app ? getAuth(app) : null;
 function startFirestore(firebaseApp) {
   return initializeFirestore(firebaseApp, {
     localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager()
+      tabManager: persistentSingleTabManager({})
     })
   });
 }

@@ -23,14 +23,27 @@ function sourceFiles(dir = SRC, found = []) {
 // when the network has nothing. The ways that quietly stops being true are what
 // these cover.
 
-test('the cache is persistent and shared between tabs', () => {
+test('the cache is persistent and owned by a single tab', () => {
   const source = readFileSync(join(SRC, 'lib/firebase.js'), 'utf8');
 
   assert.match(source, /persistentLocalCache/);
-  // Without the multi-tab manager only the first tab to ask gets persistence
-  // and the rest silently fall back to memory - which is most of the admin
-  // screens, since they get opened side by side.
-  assert.match(source, /persistentMultipleTabManager/);
+  assert.match(source, /persistentSingleTabManager/);
+});
+
+test('the multi-tab manager does not come back', () => {
+  // It was here for a few hours on 2026-12-01 and took the site's lists out in
+  // Safari on macOS: its cross-tab ownership lease can be held by a frozen
+  // background tab, and every query then waits for a lease that is never
+  // released. There is no error and no failed request - the lists simply stay
+  // empty - so this is cheap to reintroduce and expensive to diagnose again.
+  const source = readFileSync(join(SRC, 'lib/firebase.js'), 'utf8');
+  const code = source.replace(/^\s*\/\/.*$/gm, '');
+
+  assert.doesNotMatch(
+    code,
+    /persistentMultipleTabManager/,
+    'see the comment in lib/firebase.js before changing this back'
+  );
 });
 
 test('firebase.js is the only module that starts Firestore', () => {
