@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import HomeHero from './components/HomeHero.jsx';
 import MobileNavSheet from './components/MobileNavSheet.jsx';
 import { useAuth } from './context/useAuth.js';
+import { ENVIRONMENT_LABEL } from './environment.js';
 import { subscribeToDirectorySettings } from './services/configurationService.js';
 import { getAccountDisplayName } from './utils/profileFormat.js';
 import { APP_VERSION } from './version.js';
@@ -227,6 +228,9 @@ function App() {
           <Link to="/terms">Terms</Link>
           <Link to="/privacy">Privacy</Link>
           <Link className="site-footer-support" to="/support">Support</Link>
+          {ENVIRONMENT_LABEL ? (
+            <span className="site-footer-environment">{ENVIRONMENT_LABEL}</span>
+          ) : null}
           <span className="site-footer-version">{APP_VERSION}</span>
         </nav>
       </footer>

@@ -9,6 +9,7 @@ import { auth } from '../lib/firebase.js';
 import { useAuth } from '../context/useAuth.js';
 import { US_STATES } from '../data/usStates.js';
 import { useEventRegistration } from '../hooks/useEventRegistration.js';
+import { useHoldAppUpdates } from '../hooks/useHoldAppUpdates.js';
 import { useIdentityVerification } from '../hooks/useIdentityVerification.js';
 import {
   isPaymentReservationActive,
@@ -56,6 +57,11 @@ import {
 } from '../utils/profileFormat.js';
 
 function RegisterPage() {
+  // A new build landing while this page is open would reload it and take the
+  // half-filled form - or a card payment in flight - with it. Held for as long
+  // as the page is on screen; leaving it lets the update through.
+  useHoldAppUpdates();
+
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { eventId: routeEventId = '' } = useParams();

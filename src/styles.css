@@ -480,6 +480,22 @@ a {
     max(clamp(18px, 4vw, 56px), env(safe-area-inset-left));
 }
 
+/* Only rendered off production, so it is allowed to be louder than the rest of
+   the footer: it is there to be noticed on a site that otherwise looks exactly
+   like the live one. Amber rather than red - it is a statement of where you
+   are, not a warning that something is wrong. */
+.site-footer-environment {
+  background: #fbe9d7;
+  border: 1px solid #edc9a4;
+  border-radius: 999px;
+  color: #8a4a1d;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 2px 10px;
+  text-transform: uppercase;
+}
+
 .site-footer div,
 .site-footer nav {
   align-items: center;

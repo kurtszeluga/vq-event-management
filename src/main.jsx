@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { registerSW } from 'virtual:pwa-register';
+import { appUpdates } from './lib/appUpdates.js';
 import App from './App.jsx';
 import HomePage from './pages/HomePage.jsx';
 import EventsPage from './pages/EventsPage.jsx';
@@ -31,10 +32,17 @@ import './styles.css';
 // code with newer routes/data until website data was manually cleared. Keep
 // the service worker on an aggressive update path so fresh deployments replace
 // stale caches without needing that manual recovery.
+//
+// Through appUpdates rather than straight to updateServiceWorker, because that
+// call reloads the page: a page holding work the reload would throw away - the
+// registration form, the card payment - can hold it off until it is left. With
+// nothing held, which is almost always, this behaves exactly as it did.
 const updateServiceWorker = registerSW({
   immediate: true,
   onNeedRefresh() {
-    updateServiceWorker(true);
+    appUpdates.requestUpdate(() => {
+      updateServiceWorker(true);
+    });
   },
   onOfflineReady() {}
 });
