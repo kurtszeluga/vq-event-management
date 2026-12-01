@@ -2,12 +2,29 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover lets the page paint behind the iPhone status bar and
+         home indicator when it is launched from the home screen. The header and
+         footer pad themselves back out with env(safe-area-inset-*) in
+         styles.css; without that pairing the content sits under the system UI. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
     <meta
       name="description"
       content="Managing events, activities and members for The Village Quilters."
     />
     <meta name="theme-color" content="#225c56" />
+
+    <!-- iOS ignores SVG icons in the web app manifest, so an installed home
+         screen app falls back to a screenshot of the page unless there is a PNG
+         apple-touch-icon here. 180x180 is the size iOS asks for. -->
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- The home screen label. Without this iOS uses <title>, which is too long
+         and gets truncated; the manifest's short_name is not reliably read. -->
+    <meta name="apple-mobile-web-app-title" content="VQ Network" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
     <title>The Village Quilters Network</title>
   </head>
   <body>

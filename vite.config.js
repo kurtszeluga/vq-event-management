@@ -58,7 +58,7 @@ export default defineConfig({
         clientsClaim: true
       },
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg'],
+      includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       manifest: {
         name: 'The Village Quilters Network',
         short_name: 'VQ Network',
@@ -68,18 +68,32 @@ export default defineConfig({
         background_color: '#f7f3ef',
         display: 'standalone',
         start_url: '/',
+        // PNG, not SVG: iOS drops SVG manifest icons on the floor, and an
+        // installed home screen app with no usable icon gets a screenshot of
+        // the page instead. Cropped from assets/village-quilters-logo.png.
+        //
+        // "any" and "maskable" are separate entries on purpose. A maskable
+        // icon is cropped to whatever shape the platform likes, so it carries
+        // the quilt block at 80% on white padding; the "any" icons are
+        // full-bleed and would lose their frame to that crop.
         icons: [
           {
-            src: '/pwa-192.svg',
+            src: '/pwa-192.png',
             sizes: '192x192',
-            type: 'image/svg+xml',
-            purpose: 'any maskable'
+            type: 'image/png',
+            purpose: 'any'
           },
           {
-            src: '/pwa-512.svg',
+            src: '/pwa-512.png',
             sizes: '512x512',
-            type: 'image/svg+xml',
-            purpose: 'any maskable'
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: '/pwa-maskable-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable'
           }
         ]
       }
