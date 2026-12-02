@@ -25,6 +25,14 @@ import {
 } from './_lib/registration-verification.js';
 import { applyMemberDirectorySync } from './_lib/member-directory-profile.js';
 import {
+  describePossibleMemberRecords,
+  findPossibleMemberRecords
+} from './_lib/member-match.js';
+// The only server-side source of the permission key set - api/ cannot import
+// src/data/userRoles.js, and a third copy of that list is a third place to
+// forget when a permission is added.
+import { getPermissionsForRole } from './admin-update-user-profile.js';
+import {
   PAYMENT_RESERVATION_EXPIRATION_MS,
   computeRegistrationSummary,
   getInitialPaymentStatus,
@@ -1018,11 +1026,16 @@ async function createRegistration(db, payload, authorization) {
       throw httpError(400, 'Enter card payment details before submitting registration.');
     }
 
-    const userId = profile?.userId || profile?.id || '';
     const profileUpdates = payload.profileUpdates || {};
     const registrantFirstName = profileUpdates.firstName || profile?.firstName || getFirstName(payload.name);
     const registrantLastName = profileUpdates.lastName || profile?.lastName || getLastName(payload.name);
     const membershipRegistration = isMembershipEvent(event);
+    // Resolved up here because two things need it: the check below that a
+    // membership carries an address at all, and the profile created further
+    // down for a member who does not have one yet.
+    const membershipAddress = membershipRegistration
+      ? resolveMembershipAddress(profile, profileUpdates)
+      : null;
 
     // Checked here as well as in the browser. The browser's copy is what makes
     // the form usable; this is what makes the answers trustworthy, since the
@@ -1050,9 +1063,7 @@ async function createRegistration(db, payload, authorization) {
       // what was typed today if anything was, otherwise what the returning
       // member's profile already carries - because that is the one the sheet
       // will show.
-      const addressErrors = getMembershipAddressErrors(
-        resolveMembershipAddress(profile, profileUpdates)
-      );
+      const addressErrors = getMembershipAddressErrors(membershipAddress);
 
       if (Object.keys(addressErrors).length) {
         // An admin registering somebody else cannot type an address on their
@@ -1064,6 +1075,43 @@ async function createRegistration(db, payload, authorization) {
           : 'Enter your full mailing address - street, city, state and ZIP - before signing up.');
       }
     }
+
+    // A brand-new member joining through the membership card arrives with no
+    // profile - allowNonMemberRegistration is forced true for a Membership
+    // event precisely so that they can - and everything they typed used to be
+    // dropped: the name and phone survived on this registration alone, and the
+    // address went to Square as the card's billing contact and nowhere else.
+    // The guild took dues from somebody it then held no member record for, and
+    // the coordinator's sheet had no address to post to.
+    //
+    // So the profile is created here, in the same transaction as the
+    // registration, which is what makes the registration's userId the id of
+    // the profile it created - and means neither can exist without the other.
+    // Membership only: joining the guild is what makes somebody a member, and
+    // a non-member registering for a public workshop is not joining anything.
+    const newMemberProfileRef = membershipRegistration && !profile
+      ? db.collection('users').doc()
+      : null;
+    const userId = profile?.userId || profile?.id || newMemberProfileRef?.id || '';
+    // Matching is by email alone, so a returning member who signs up with a
+    // new address looks like a stranger - and before this check they would
+    // have been given a second profile with nobody told, while the first one
+    // kept their history and their past dues. The phone and the member roster
+    // are the two places the rest of the app looks for a member, so they are
+    // what is looked at here.
+    //
+    // A match does not stop the signup: a shared household phone is a genuine
+    // match between two genuine members. It writes a note on the new profile
+    // instead, which is what the coordinator sees in User Controls. Read
+    // outside the transaction's guarantees, like the profile lookup above -
+    // the answer is advisory, so a concurrent write cannot make it wrong in a
+    // way that matters.
+    const possibleDuplicates = newMemberProfileRef
+      ? await findPossibleMemberRecords(db, {
+        email: payload.email,
+        phoneValues: [profileUpdates.phone, payload.phone]
+      })
+      : [];
 
     const registration = {
       email: payload.email,
@@ -1186,6 +1234,26 @@ async function createRegistration(db, payload, authorization) {
         ...nextDirectoryProfile,
         ...profileUpdatePayload
       };
+    }
+
+    if (newMemberProfileRef) {
+      transaction.set(newMemberProfileRef, buildNewMemberProfile({
+        billingAddress: membershipAddress,
+        email: payload.email,
+        firstName: registrantFirstName,
+        lastName: registrantLastName,
+        name: payload.name,
+        // The formatted number the form sent, falling back to the raw one, so
+        // the profile stores it the way every other profile does.
+        phone: profileUpdates.phone || payload.phone,
+        reviewNote: describePossibleMemberRecords(possibleDuplicates),
+        termsVersion: payload.termsVersion,
+        userId: newMemberProfileRef.id
+      }));
+      // Deliberately NOT synced into memberDirectoryProfiles: a Pending
+      // membership is not eligible for the directory, so there is nothing to
+      // write and nothing to remove. Activating the membership in User
+      // Controls runs that sync.
     }
 
     if (
@@ -2138,6 +2206,72 @@ export function resolveMembershipAddress(profile, profileUpdates = {}) {
       ? profileUpdates.billingAddress || {}
       : profile?.billingAddress || {}
   );
+}
+
+// The member record for somebody whose membership signup is their first
+// contact with the app. Mirrors what src/pages/SignupPage.jsx writes when
+// somebody creates an account themselves, field for field, so there is one
+// shape of self-made profile rather than two - and so it stays inside
+// validUser()'s key list in firestore.rules, which every later client-side
+// edit of this profile has to satisfy.
+//
+// Pending, not Active: dues paid is not the same as membership reviewed, and
+// the coordinator approves it in User Controls like any other new member.
+// Matched by 'membership signup' so the review can see where it came from -
+// the other values that field carries are 'account', 'csv' and 'manual'.
+//
+// No Auth record is minted here. A profile without one is a state the app
+// already knows how to finish: ensureAuthUserForProfile() in
+// api/_lib/auth-account.js creates it keyed on this document id the next time
+// the member verifies by emailed code, which is also what lets them set a
+// password. Minting it here would mean an Auth account for somebody whose card
+// may yet be declined.
+export function buildNewMemberProfile({
+  billingAddress,
+  email,
+  firstName,
+  lastName,
+  name,
+  phone,
+  reviewNote = '',
+  termsVersion,
+  userId
+}) {
+  const now = FieldValue.serverTimestamp();
+
+  return {
+    billingAddress: sanitizeBillingAddress(billingAddress || {}),
+    createdDate: now,
+    // Normalized, because findUserProfileByEmail() matches on this field
+    // exactly - storing it as typed is how this profile would fail to be
+    // found when the same member comes back next year.
+    email,
+    firstName,
+    lastName,
+    membershipMatchedBy: 'membership signup',
+    membershipMemberId: '',
+    // Carries whatever the duplicate check found, so a signup that may be a
+    // second record for somebody the guild already has says so on the profile
+    // rather than only in a log nobody opens.
+    membershipReviewNote: reviewNote,
+    membershipReviewedBy: '',
+    membershipStatus: 'Pending',
+    membershipUpdatedDate: now,
+    name: buildDisplayName(firstName, lastName) || name || '',
+    permissions: getPermissionsForRole('General User', {}),
+    phone,
+    profileTags: [],
+    role: 'General User',
+    status: 'Active',
+    // The membership terms this signup accepted, which the registration
+    // records too. A member record that cannot name what was agreed is not
+    // evidence of anything.
+    termsAccepted: true,
+    termsAcceptedDate: now,
+    termsVersion: termsVersion || 'Membership Terms',
+    updatedDate: now,
+    userId
+  };
 }
 
 function sanitizeBillingAddress(billingAddress = {}) {

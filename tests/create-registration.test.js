@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import {
+  buildNewMemberProfile,
   canManageWaitlist,
   canReleaseReservation,
   canRegisterOthers,
@@ -354,5 +356,150 @@ describe('the mailing address a membership registration ends up with', () => {
 
   test('a member with no profile and no typed address has nothing to fall back on', () => {
     assert.ok(getMembershipAddressErrors(resolveMembershipAddress(null, {})).billingStreet);
+  });
+});
+
+
+// The member record a first-time membership signup creates for itself. Before
+// it existed the guild took dues from somebody it held no member record for,
+// and everything they typed - the address included - was dropped.
+describe('the profile a membership signup creates', () => {
+  const ADDRESS = {
+    city: 'Knoxville',
+    postalCode: '37902',
+    state: 'TN',
+    street: '12 Market Square'
+  };
+
+  function build(overrides = {}) {
+    return buildNewMemberProfile({
+      billingAddress: ADDRESS,
+      email: 'ada@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      name: 'Ada Lovelace',
+      phone: '(865) 555-0100',
+      termsVersion: 'Membership Terms v3',
+      userId: 'user-new',
+      ...overrides
+    });
+  }
+
+  test('carries the address, which is the whole reason the coordinator needs it', () => {
+    const profile = build();
+
+    assert.deepEqual(profile.billingAddress, {
+      city: 'Knoxville',
+      country: 'United States',
+      postalCode: '37902',
+      state: 'TN',
+      street: '12 Market Square'
+    });
+  });
+
+  test('waits for review rather than activating itself', () => {
+    // Dues paid is not membership reviewed. Activating here would hand out
+    // member-only access without anybody approving it.
+    const profile = build();
+
+    assert.equal(profile.membershipStatus, 'Pending');
+    assert.equal(profile.status, 'Active');
+    assert.equal(profile.role, 'General User');
+    assert.equal(profile.membershipMatchedBy, 'membership signup');
+  });
+
+  test('grants nothing', () => {
+    // Every permission false, from the same list the admin endpoints use.
+    const { permissions } = build();
+
+    assert.ok(Object.keys(permissions).length >= 9);
+    assert.deepEqual([...new Set(Object.values(permissions))], [false]);
+  });
+
+  test('records what was agreed to', () => {
+    assert.equal(build().termsAccepted, true);
+    assert.equal(build().termsVersion, 'Membership Terms v3');
+    // A signup that somehow carried no version still names the agreement,
+    // since the profile is the record of it.
+    assert.equal(build({ termsVersion: '' }).termsVersion, 'Membership Terms');
+  });
+
+  test('stores the email exactly as the lookup will search for it', () => {
+    // findUserProfileByEmail matches on this field with ==, so the profile
+    // this creates has to be findable by the same normalized address next
+    // time the member registers.
+    assert.equal(build({ email: 'ada@example.com' }).email, 'ada@example.com');
+  });
+
+  test('builds the display name from the parts, not from what was typed', () => {
+    assert.equal(build({ name: 'ADA L' }).name, 'Ada Lovelace');
+    // And falls back to the typed name when there are no parts to build from.
+    assert.equal(build({ firstName: '', lastName: '', name: 'Ada Lovelace' }).name, 'Ada Lovelace');
+  });
+
+  test('carries the duplicate check\'s finding where the coordinator reads it', () => {
+    const flagged = build({
+      reviewNote: 'Possible duplicate of an existing record - check before activating: Ada Lovelace'
+    });
+
+    assert.match(flagged.membershipReviewNote, /Possible duplicate/);
+    // And a clean signup leaves it empty: the field is read as "there is
+    // something to look at here".
+    assert.equal(build().membershipReviewNote, '');
+  });
+
+  test('writes no undefined values, which Firestore refuses outright', () => {
+    for (const [key, value] of Object.entries(build({ termsVersion: undefined }))) {
+      assert.notEqual(value, undefined, `${key} must not be undefined`);
+    }
+  });
+
+  // The three lines that make the feature work, pinned at the source like
+  // tests/admin-user-write-no-undefined.test.js does: the whole thing happens
+  // inside one Firestore transaction, which no unit test here can drive.
+  test('is created only for a membership, only when there is none, and is what the registration points at', () => {
+    const source = readFileSync(new URL('../api/create-registration.js', import.meta.url), 'utf8');
+
+    assert.match(
+      source,
+      /const newMemberProfileRef = membershipRegistration && !profile/,
+      'a profile must be created for a membership with no profile, and for nothing else'
+    );
+    assert.match(
+      source,
+      /const userId = profile\?\.userId \|\| profile\?\.id \|\| newMemberProfileRef\?\.id \|\| '';/,
+      "the registration's userId must fall back to the profile this request creates"
+    );
+    assert.match(
+      source,
+      /transaction\.set\(newMemberProfileRef, buildNewMemberProfile\(/,
+      'the profile must be written in the same transaction as the registration'
+    );
+    assert.match(
+      source,
+      /const possibleDuplicates = newMemberProfileRef\s*\?\s*await findPossibleMemberRecords\(/,
+      'a profile must never be created without the duplicate check having run'
+    );
+    assert.match(
+      source,
+      /reviewNote: describePossibleMemberRecords\(possibleDuplicates\),/,
+      "the check's finding must reach the profile it is about"
+    );
+  });
+
+  // The hasOnly trap: a key this writes that validUser() does not list makes
+  // every later client-side edit of the profile fail with PERMISSION_DENIED -
+  // the member's own Profile page, and the admin's User Controls save.
+  test('writes only fields firestore.rules allows on a user profile', () => {
+    const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+    const allowed = rules
+      .slice(rules.indexOf('function validUser()'))
+      .match(/hasOnly\(\[([^\]]*)\]/)[1]
+      .match(/'([^']+)'/g)
+      .map((quoted) => quoted.replaceAll("'", ''));
+
+    for (const key of Object.keys(build())) {
+      assert.ok(allowed.includes(key), `validUser() does not allow ${key}`);
+    }
   });
 });
