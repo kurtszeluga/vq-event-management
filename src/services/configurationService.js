@@ -244,8 +244,14 @@ export function subscribeToMembers(onNext, onError) {
   return onSnapshot(membersQuery, onNext, onError);
 }
 
+// Unordered on purpose. Firestore drops a document that has no value for the
+// field an orderBy names, so ordering by 'name' here silently hid any profile
+// whose name had never been set - from a card whose whole job is to find
+// member profiles, with no sign that anything was missing. The card sorts by
+// last name in the browser anyway (sortMembersByLastName), so the ordering was
+// doing nothing the list needed.
 export function subscribeToMembershipProfiles(onNext, onError) {
-  const profilesQuery = query(usersCollection(), orderBy('name', 'asc'));
+  const profilesQuery = query(usersCollection());
   return onSnapshot(
     profilesQuery,
     (snapshot) => {
