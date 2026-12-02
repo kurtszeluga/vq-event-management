@@ -6,6 +6,7 @@ import {
 } from '../shared/registrationWindow.js';
 import { getEventCostOn, isMembershipEvent } from '../shared/membershipDues.js';
 import {
+  getMembershipAddressErrors,
   getMembershipAnswerErrors,
   sanitizeMembershipAnswers
 } from '../shared/membershipQuestions.js';
@@ -1040,6 +1041,27 @@ async function createRegistration(db, payload, authorization) {
 
       if (Object.keys(answerErrors).length) {
         throw httpError(400, 'Answer every required membership question before registering.');
+      }
+
+      // The guild posts to its members, so a membership is the one
+      // registration that cannot be taken without a mailing address, and the
+      // membership coordinator reads it off the registration sheet. Checked
+      // against the address this registration LEAVES BEHIND on the profile -
+      // what was typed today if anything was, otherwise what the returning
+      // member's profile already carries - because that is the one the sheet
+      // will show.
+      const addressErrors = getMembershipAddressErrors(
+        resolveMembershipAddress(profile, profileUpdates)
+      );
+
+      if (Object.keys(addressErrors).length) {
+        // An admin registering somebody else cannot type an address on their
+        // behalf here - this endpoint takes no profile edits from that path -
+        // so they are told where it can be fixed rather than which field is
+        // short.
+        throw httpError(400, authorization.kind === 'admin'
+          ? 'This member has no complete mailing address on their profile. Add it in User Controls, then register them.'
+          : 'Enter your full mailing address - street, city, state and ZIP - before signing up.');
       }
     }
 
@@ -2103,6 +2125,19 @@ function getFirstName(name) {
 function getLastName(name) {
   const nameParts = String(name || '').trim().split(/\s+/).filter(Boolean);
   return nameParts.length > 1 ? nameParts.slice(1).join(' ') : '';
+}
+
+// The address this registration ends up storing on the member's profile: what
+// the registrant typed, if this request carries any address at all, and
+// otherwise whatever the profile already holds. Mirrors the write below, which
+// replaces billingAddress outright when the key is present and leaves it alone
+// when it is not.
+export function resolveMembershipAddress(profile, profileUpdates = {}) {
+  return sanitizeBillingAddress(
+    'billingAddress' in profileUpdates
+      ? profileUpdates.billingAddress || {}
+      : profile?.billingAddress || {}
+  );
 }
 
 function sanitizeBillingAddress(billingAddress = {}) {

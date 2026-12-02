@@ -6,8 +6,10 @@ import {
   canRegisterOthers,
   getContactDetailsError,
   getProfileStatus,
+  resolveMembershipAddress,
   validateRegistrationEligibility
 } from '../api/create-registration.js';
+import { getMembershipAddressErrors } from '../shared/membershipQuestions.js';
 import { hashVerificationSecret } from '../api/_lib/registration-verification.js';
 
 const OPEN_EVENT = {
@@ -299,5 +301,58 @@ describe('getContactDetailsError', () => {
         'Name and email are required.'
       );
     }
+  });
+});
+
+
+// Which address a membership signup is judged on - the one it leaves behind on
+// the profile, since that is what the registration sheet shows the
+// coordinator.
+describe('the mailing address a membership registration ends up with', () => {
+  const STORED = {
+    city: 'Knoxville',
+    postalCode: '37902',
+    state: 'TN',
+    street: '12 Market Square'
+  };
+
+  test('what the registrant typed replaces what the profile held', () => {
+    const resolved = resolveMembershipAddress(
+      { billingAddress: STORED },
+      { billingAddress: { city: 'Maryville', postalCode: '37801', state: 'tn', street: '9 oak lane' } }
+    );
+
+    assert.equal(resolved.street, '9 Oak Lane');
+    assert.equal(resolved.city, 'Maryville');
+    assert.equal(resolved.state, 'TN');
+    assert.equal(resolved.postalCode, '37801');
+    assert.deepEqual(getMembershipAddressErrors(resolved), {});
+  });
+
+  test('a request carrying no address at all falls back to the stored one', () => {
+    // A returning member who was shown their profile and did not open the
+    // editor. The write leaves billingAddress alone in that case, so the
+    // stored address is what the sheet will show and what has to be judged.
+    assert.deepEqual(getMembershipAddressErrors(resolveMembershipAddress({ billingAddress: STORED }, {})), {});
+  });
+
+  test('an address cleared out in the request does not pass on the stored one', () => {
+    // The key IS present, so the write replaces the profile's address with
+    // this - which would empty the coordinator's columns.
+    const resolved = resolveMembershipAddress(
+      { billingAddress: STORED },
+      { billingAddress: { city: '', postalCode: '', state: '', street: '' } }
+    );
+
+    assert.deepEqual(Object.keys(getMembershipAddressErrors(resolved)).sort(), [
+      'billingCity',
+      'billingPostalCode',
+      'billingState',
+      'billingStreet'
+    ]);
+  });
+
+  test('a member with no profile and no typed address has nothing to fall back on', () => {
+    assert.ok(getMembershipAddressErrors(resolveMembershipAddress(null, {})).billingStreet);
   });
 });

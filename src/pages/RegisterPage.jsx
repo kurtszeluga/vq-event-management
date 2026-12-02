@@ -47,6 +47,7 @@ import {
   MEMBERSHIP_RENEWAL_TYPES,
   MEMBERSHIP_SKILLS_MAX_LENGTH,
   MEMBERSHIP_VETERAN_ANSWERS,
+  getMembershipAddressErrors,
   getMembershipAnswerErrors
 } from '../../shared/membershipQuestions.js';
 import {
@@ -218,7 +219,12 @@ function RegisterPage() {
   const requiresBillingAddress = getRequiresBillingAddress(event);
   const canPayLaterByCashCheck = getCanPayLaterByCashCheck(event);
   const mustPayByCashCheck = getMustPayByCashCheck(event);
-  const showAddressFields = requiresBillingAddress || Boolean(matchedProfile);
+  // A membership is in here on its own account, not only because it is paid:
+  // the address is required for one, so the fields have to be on screen even
+  // if a membership day ever carried no fee and nothing else asked for them.
+  const showAddressFields = requiresBillingAddress
+    || isMembershipRegistration
+    || Boolean(matchedProfile);
 
   const {
     handleCancelProfileEdit,
@@ -229,6 +235,10 @@ function RegisterPage() {
   } = useProfileEditing({
     applyProfile: applyProfileToForm,
     matchedProfile,
+    // The Save button inside the edit grid validates the same fields the
+    // submit does, so a membership signup must not be able to save its way
+    // past an address the submit will refuse.
+    requireMailingAddress: isMembershipRegistration,
     registrant: {
       billingCity,
       billingCountry,
@@ -505,6 +515,10 @@ function RegisterPage() {
   async function handleSubmit(formEvent) {
     formEvent.preventDefault();
     const errors = validateForm({
+      billingCity,
+      billingPostalCode,
+      billingState,
+      billingStreet,
       email,
       firstName,
       isMembershipRegistration,
@@ -532,6 +546,15 @@ function RegisterPage() {
     }
 
     if (Object.keys(errors).length) {
+      // Every field this validates lives in the profile grid, and a matched
+      // member sees that grid closed with their details summarised above it.
+      // A returning member whose stored profile has no address is exactly who
+      // the membership rule stops, so the fields they have to fix are opened
+      // for them - otherwise the page highlights nothing and says to fix it.
+      if (!showsRegistrantFields({ isStandaloneSignup, matchedProfile, needsProfileEdits })) {
+        setNeedsProfileEdits(true);
+      }
+
       setFormError('Please fix the highlighted fields.');
       return;
     }
@@ -1115,6 +1138,19 @@ function RegisterPage() {
             <>
               {showsRegistrantFields({ isStandaloneSignup, matchedProfile, needsProfileEdits }) ? (
                 <div className="registration-profile-edit-grid">
+                  {/* These fields are not only this registration's details -
+                      what is typed here is written to the member's own profile
+                      when the form is submitted, and the membership
+                      coordinator reads the address off that profile. Said
+                      plainly because the alternative is a member who fixes a
+                      typo here thinking it is one-off, or who leaves a stale
+                      address alone thinking this form is all it affects.
+                      Spans both columns of the grid rather than sitting in a
+                      cell beside Email. */}
+                  <p className="form-help registration-profile-edit-note">
+                    Anything you change here - your name, phone or address - is saved to your
+                    member profile when this form is submitted.
+                  </p>
                   <label>
                     <span>Email</span>
                     <input
@@ -1155,9 +1191,16 @@ function RegisterPage() {
                   </label>
                   {showAddressFields ? (
                     <>
+                      {/* Required for a membership and optional everywhere
+                          else: the guild posts to its members, and the
+                          coordinator takes the addresses off the membership
+                          registration sheet. Elsewhere these are the card's
+                          billing address and are not worth blocking a class
+                          signup over. */}
                       <label>
-                        <span>Street Address</span>
+                        <span>{isMembershipRegistration ? 'Street Address *' : 'Street Address'}</span>
                         <input
+                          className={fieldErrors.billingStreet ? 'field-invalid' : ''}
                           disabled={submitting || Boolean(confirmation)}
                           onBlur={(inputEvent) => setBillingStreet(toTitleCase(inputEvent.target.value))}
                           onChange={(inputEvent) => setBillingStreet(inputEvent.target.value)}
@@ -1165,8 +1208,9 @@ function RegisterPage() {
                         />
                       </label>
                       <label>
-                        <span>City</span>
+                        <span>{isMembershipRegistration ? 'City *' : 'City'}</span>
                         <input
+                          className={fieldErrors.billingCity ? 'field-invalid' : ''}
                           disabled={submitting || Boolean(confirmation)}
                           onBlur={(inputEvent) => setBillingCity(toTitleCase(inputEvent.target.value))}
                           onChange={(inputEvent) => setBillingCity(inputEvent.target.value)}
@@ -1174,7 +1218,7 @@ function RegisterPage() {
                         />
                       </label>
                       <label>
-                        <span>State</span>
+                        <span>{isMembershipRegistration ? 'State *' : 'State'}</span>
                         <select
                           className={fieldErrors.billingState ? 'field-invalid' : ''}
                           disabled={submitting || Boolean(confirmation)}
@@ -1190,7 +1234,7 @@ function RegisterPage() {
                         </select>
                       </label>
                       <label>
-                        <span>ZIP Code</span>
+                        <span>{isMembershipRegistration ? 'ZIP Code *' : 'ZIP Code'}</span>
                         <input
                           className={fieldErrors.billingPostalCode ? 'field-invalid' : ''}
                           disabled={submitting || Boolean(confirmation)}
@@ -1818,6 +1862,10 @@ function createRegistrationAttemptKey() {
 }
 
 function validateForm({
+  billingCity = '',
+  billingPostalCode = '',
+  billingState = '',
+  billingStreet = '',
   email,
   firstName,
   isMembershipRegistration = false,
@@ -1848,6 +1896,15 @@ function validateForm({
       renewalType: membershipRenewalType,
       skills: membershipSkills,
       veteran: membershipVeteran
+    }));
+    // The guild posts to its members, so a membership is the one registration
+    // that cannot be taken without an address. api/create-registration.js
+    // applies the same rule to the request.
+    Object.assign(errors, getMembershipAddressErrors({
+      city: billingCity,
+      postalCode: billingPostalCode,
+      state: billingState,
+      street: billingStreet
     }));
   }
 

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { getMembershipAddressErrors } from '../../shared/membershipQuestions.js';
 
 // Owns the "update your matched profile before registering" flow: showing
 // the editable fields, validating them, and cancelling back to the matched
@@ -10,6 +11,10 @@ export function useProfileEditing({
   applyProfile,
   matchedProfile,
   registrant,
+  // A membership signup cannot be taken without a mailing address, so the
+  // Save in here holds the same line the submit does. Passed in rather than
+  // worked out from the event, which this hook never sees.
+  requireMailingAddress = false,
   setFieldErrors,
   setFormError
 }) {
@@ -36,7 +41,7 @@ export function useProfileEditing({
   }
 
   function handleSaveProfileEdit() {
-    const errors = validateProfileFields(registrant);
+    const errors = validateProfileFields(registrant, { requireMailingAddress });
 
     setFieldErrors(errors);
 
@@ -59,13 +64,24 @@ export function useProfileEditing({
 }
 
 function validateProfileFields({
+  billingCity,
   billingPostalCode,
   billingState,
+  billingStreet,
   firstName,
   lastName,
   phone
-}) {
+}, { requireMailingAddress = false } = {}) {
   const errors = {};
+
+  if (requireMailingAddress) {
+    Object.assign(errors, getMembershipAddressErrors({
+      city: billingCity,
+      postalCode: billingPostalCode,
+      state: billingState,
+      street: billingStreet
+    }));
+  }
 
   if (!firstName.trim()) {
     errors.firstName = 'First name is required.';

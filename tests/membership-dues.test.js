@@ -13,7 +13,9 @@ import {
   toMembershipDuesSettings
 } from '../shared/membershipDues.js';
 import {
+  getMembershipAddressErrors,
   getMembershipAnswerErrors,
+  hasCompleteMembershipAddress,
   sanitizeMembershipAnswers
 } from '../shared/membershipQuestions.js';
 
@@ -228,4 +230,48 @@ test('the skills answer is optional and length-capped; the other three are requi
   const long = sanitizeMembershipAnswers({ skills: 'q'.repeat(5000) });
 
   assert.equal(long.membershipSkills.length, 1500);
+});
+
+
+// The mailing address, required for a membership because the guild posts to
+// its members and the coordinator takes the addresses off the sheet.
+const COMPLETE_ADDRESS = {
+  city: 'Knoxville',
+  postalCode: '37902',
+  state: 'TN',
+  street: '12 Market Square'
+};
+
+test('all four address fields are required for a membership', () => {
+  assert.deepEqual(getMembershipAddressErrors(COMPLETE_ADDRESS), {});
+  assert.ok(hasCompleteMembershipAddress(COMPLETE_ADDRESS));
+
+  assert.deepEqual(Object.keys(getMembershipAddressErrors({})).sort(), [
+    'billingCity',
+    'billingPostalCode',
+    'billingState',
+    'billingStreet'
+  ]);
+  assert.ok(!hasCompleteMembershipAddress(undefined));
+});
+
+test('each missing field is reported on its own, so the form can highlight it', () => {
+  for (const field of ['city', 'postalCode', 'state', 'street']) {
+    const errors = getMembershipAddressErrors({ ...COMPLETE_ADDRESS, [field]: '   ' });
+
+    assert.equal(Object.keys(errors).length, 1, `${field} should fail on its own`);
+  }
+});
+
+test('a ZIP+4 passes and a half-typed ZIP does not', () => {
+  // Counted in digits rather than characters, so the dash does not make up
+  // the length.
+  assert.deepEqual(getMembershipAddressErrors({ ...COMPLETE_ADDRESS, postalCode: '37902-1234' }), {});
+  assert.ok(getMembershipAddressErrors({ ...COMPLETE_ADDRESS, postalCode: '379' }).billingPostalCode);
+  assert.ok(getMembershipAddressErrors({ ...COMPLETE_ADDRESS, postalCode: '3790-' }).billingPostalCode);
+});
+
+test('a state that did not come from the dropdown is refused', () => {
+  assert.ok(getMembershipAddressErrors({ ...COMPLETE_ADDRESS, state: 'Tennessee' }).billingState);
+  assert.ok(getMembershipAddressErrors({ ...COMPLETE_ADDRESS, state: 'T' }).billingState);
 });

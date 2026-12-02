@@ -180,6 +180,89 @@ describe('saving an edit', () => {
   });
 });
 
+describe('saving an edit on a membership signup', () => {
+  // requireMailingAddress is set only for a membership, where the guild posts
+  // to its members and the coordinator reads the address off the registration
+  // sheet. The Save in here has to hold the same line the submit does, or a
+  // member saves the editor shut and is refused at submit by fields that are
+  // no longer on screen.
+  const MEMBERSHIP_REGISTRANT = {
+    ...VALID_REGISTRANT,
+    billingCity: 'Knoxville',
+    billingPostalCode: '37902',
+    billingState: 'TN',
+    billingStreet: '12 Market Square'
+  };
+
+  it('saves when the whole address is there', () => {
+    const { props, result } = setup({
+      registrant: MEMBERSHIP_REGISTRANT,
+      requireMailingAddress: true
+    });
+
+    act(() => {
+      result.current.handleSaveProfileEdit();
+    });
+
+    expect(props.setFieldErrors).toHaveBeenCalledWith({});
+    expect(result.current.needsProfileEdits).toBe(false);
+  });
+
+  it('refuses a blank street or city, which are optional everywhere else', () => {
+    const { props, result } = setup({
+      registrant: { ...MEMBERSHIP_REGISTRANT, billingCity: '', billingStreet: '' },
+      requireMailingAddress: true
+    });
+
+    act(() => {
+      result.current.handleStartProfileEdit();
+      result.current.handleSaveProfileEdit();
+    });
+
+    expect(props.setFieldErrors).toHaveBeenLastCalledWith({
+      billingCity: 'City is required.',
+      billingStreet: 'Street address is required.'
+    });
+    expect(result.current.needsProfileEdits).toBe(true);
+  });
+
+  it('refuses a missing state or ZIP, which pass as blanks everywhere else', () => {
+    const { props, result } = setup({
+      registrant: { ...MEMBERSHIP_REGISTRANT, billingPostalCode: '', billingState: '' },
+      requireMailingAddress: true
+    });
+
+    act(() => {
+      result.current.handleSaveProfileEdit();
+    });
+
+    expect(props.setFieldErrors).toHaveBeenLastCalledWith({
+      billingPostalCode: 'ZIP code is required.',
+      billingState: 'Select the state.'
+    });
+  });
+
+  it('leaves every other event type exactly as it was', () => {
+    // The same registrant, with no address at all, saves fine when the flag
+    // is off - a class signup is not blocked over a billing address.
+    const { props, result } = setup({
+      registrant: {
+        ...VALID_REGISTRANT,
+        billingCity: '',
+        billingPostalCode: '',
+        billingState: '',
+        billingStreet: ''
+      }
+    });
+
+    act(() => {
+      result.current.handleSaveProfileEdit();
+    });
+
+    expect(props.setFieldErrors).toHaveBeenCalledWith({});
+  });
+});
+
 describe('setNeedsProfileEdits', () => {
   it('is exposed directly so changing the registration email can exit edit mode', () => {
     // RegisterPage's email field calls this alongside handleEmailChange

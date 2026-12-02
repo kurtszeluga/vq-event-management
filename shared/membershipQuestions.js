@@ -60,6 +60,55 @@ export function sanitizeMembershipAnswers(answers = {}) {
   };
 }
 
+// The mailing address a membership signup has to carry, as the same shape of
+// error map as the answers above - keyed by the form field each message
+// belongs to.
+//
+// Required for a membership and only for a membership: the guild posts to its
+// members, and the membership coordinator reads these off the registration
+// sheet (see MEMBERSHIP_ADDRESS_HEADERS in eventRegistrationSheet.js). Every
+// other event collects the same fields for the card payment, where they are
+// optional and stay that way - a member registering for a class has already
+// given the guild an address by then.
+//
+// Checked against the address that will END UP on the profile, which for a
+// returning member may be the one already stored rather than anything typed
+// today. The browser and api/create-registration.js both resolve it that way
+// before calling this.
+export function getMembershipAddressErrors(address = {}) {
+  const street = String(address.street || '').trim();
+  const city = String(address.city || '').trim();
+  const state = String(address.state || '').trim();
+  // Digits only, so '37902-1234' counts as the five it starts with and a
+  // typed-in '379' does not.
+  const postalCode = String(address.postalCode || '').replace(/\D/g, '');
+  const errors = {};
+
+  if (!street) {
+    errors.billingStreet = 'Street address is required.';
+  }
+
+  if (!city) {
+    errors.billingCity = 'City is required.';
+  }
+
+  // The form offers a dropdown of two-letter codes, so anything else arrived
+  // from a request that did not come through it.
+  if (state.length !== 2) {
+    errors.billingState = 'Select the state.';
+  }
+
+  if (postalCode.length < 5) {
+    errors.billingPostalCode = 'ZIP code is required.';
+  }
+
+  return errors;
+}
+
+export function hasCompleteMembershipAddress(address) {
+  return Object.keys(getMembershipAddressErrors(address)).length === 0;
+}
+
 // Which of the four are required. Skills is optional on the user's
 // instruction - plenty of members will not have an answer ready, and a
 // required free-text box is how a signup gets abandoned.

@@ -2873,6 +2873,14 @@ body.nav-sheet-open {
   gap: 8px;
 }
 
+/* The note about these edits reaching the member's profile. Full width, so it
+   reads as a sentence about the whole grid rather than as a label for the
+   field beside it. */
+.registration-profile-edit-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 .registration-profile-edit-grid input,
 .registration-profile-edit-grid select {
   border: 1px solid #c9dadc;
