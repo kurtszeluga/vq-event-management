@@ -90,7 +90,13 @@ function SignupPage() {
           street: billingStreet
         }),
         createdDate: serverTimestamp(),
-        email: email.trim(),
+        // Lowercased, because every lookup that goes looking for this profile
+        // queries on a normalized address - registration-lookup.js and
+        // create-registration.js both do - and an equality query cannot find
+        // 'Ada@Example.com'. Stored as typed, this profile was invisible to
+        // the registration flow, which would then have taken the member for
+        // somebody new and built them a second record.
+        email: email.trim().toLowerCase(),
         firstName: formattedFirstName,
         lastName: formattedLastName,
         membershipMatchedBy: 'account',
