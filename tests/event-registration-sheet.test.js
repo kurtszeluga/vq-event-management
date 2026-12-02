@@ -19,6 +19,7 @@ import {
   toColumnLetter
 } from '../api/_lib/google-sheets.js';
 import {
+  attachMembershipAddresses,
   nextAvailableTabTitle,
   resolveRegistrationSheetSettings,
   resolveRegistrationTab,
@@ -901,4 +902,97 @@ test('a replacement tab takes the first free name', () => {
     'Registrations 4'
   );
   assert.equal(nextAvailableTabTitle([]), 'Registrations');
+});
+
+
+// The membership coordinator's addresses: read from each member's profile at
+// sync time, since the registration record does not carry one.
+function profileDb(profilesByUserId, calls = []) {
+  return {
+    collection: () => ({ doc: (userId) => ({ userId }) }),
+    getAll: async (...refs) => {
+      calls.push(refs.map((ref) => ref.userId));
+
+      return refs.map((ref) => ({
+        data: () => profilesByUserId[ref.userId],
+        exists: Object.prototype.hasOwnProperty.call(profilesByUserId, ref.userId),
+        id: ref.userId
+      }));
+    }
+  };
+}
+
+test('a membership sync reads each registrant\'s address off their profile', async () => {
+  const db = profileDb({
+    'user-1': { billingAddress: { city: 'Knoxville', postalCode: '37902', state: 'TN', street: '12 Market Square' } }
+  });
+  const [attached] = await attachMembershipAddresses(
+    db,
+    { eventType: 'Membership' },
+    [registration({ userId: 'user-1' })]
+  );
+
+  assert.equal(attached.membershipAddress.street, '12 Market Square');
+  assert.equal(attached.membershipAddress.postalCode, '37902');
+});
+
+test('a registrant with no profile, or none with an address, gets null rather than a gap', async () => {
+  // Three ways an address can be absent, all of which have to produce a row
+  // the projection can still line up with the header.
+  const db = profileDb({ 'user-2': { name: 'No Address' } });
+  const attached = await attachMembershipAddresses(
+    db,
+    { eventType: 'Membership' },
+    [
+      registration({ registrationId: 'reg-1', userId: 'user-missing' }),
+      registration({ registrationId: 'reg-2', userId: 'user-2' }),
+      registration({ registrationId: 'reg-3', userId: '' })
+    ]
+  );
+
+  assert.deepEqual(attached.map((row) => row.membershipAddress), [null, null, null]);
+});
+
+test('every other event type reads no profiles at all', async () => {
+  // The reads are the cost of this feature, and only a membership sheet has
+  // the columns to put them in.
+  const calls = [];
+  const db = profileDb({ 'user-1': { billingAddress: { street: '12 Market Square' } } }, calls);
+  const registrations = [registration({ userId: 'user-1' })];
+  const attached = await attachMembershipAddresses(db, { eventType: 'Class (Half Day)' }, registrations);
+
+  assert.equal(calls.length, 0);
+  assert.equal(attached, registrations);
+});
+
+test('one profile is read once however many times its member appears', async () => {
+  const calls = [];
+  const db = profileDb({ 'user-1': { billingAddress: { street: '12 Market Square' } } }, calls);
+
+  await attachMembershipAddresses(
+    db,
+    { eventType: 'Membership' },
+    [
+      registration({ registrationId: 'reg-1', userId: 'user-1' }),
+      registration({ registrationId: 'reg-2', userId: 'user-1' })
+    ]
+  );
+
+  assert.deepEqual(calls, [['user-1']]);
+});
+
+test('a failed profile read is not swallowed', async () => {
+  // It reaches the caller, which abandons the sync and records the failure, so
+  // the sheet is never quietly rewritten with an empty address column.
+  const db = {
+    collection: () => ({ doc: (userId) => ({ userId }) }),
+    getAll: async () => {
+      throw new Error('Firestore is unavailable');
+    }
+  };
+
+  await assert.rejects(
+    attachMembershipAddresses(db, { eventType: 'Membership' }, [registration({ userId: 'user-1' })]),
+    /Firestore is unavailable/
+  );
 });

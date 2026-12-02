@@ -7,6 +7,7 @@ import {
   buildRegistrationSheetUpdate,
   eventTakesRegistrations
 } from '../../shared/eventRegistrationSheet.js';
+import { isMembershipEvent } from '../../shared/membershipDues.js';
 import {
   GOOGLE_SHEETS_SCOPE,
   addSheet,
@@ -234,10 +235,15 @@ export async function syncEventRegistrationSheet(db, eventId) {
       .collection('registrations')
       .where('eventId', '==', eventId)
       .get();
+    const registrations = await attachMembershipAddresses(
+      db,
+      event,
+      registrationsSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
+    );
     const { manualRowCount, registrationRowCount } = await writeRegistrationGrid({
       accessToken,
       event,
-      registrations: registrationsSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })),
+      registrations,
       sheet
     });
 
@@ -266,6 +272,76 @@ export async function syncEventRegistrationSheet(db, eventId) {
 
     return { ok: false, reason: error.message || 'The registration sheet could not be updated.' };
   }
+}
+
+// Google refuses no particular number of document ids, but a getAll with a
+// thousand refs in it is one request that either works or fails entirely, so
+// the profiles are read in batches.
+const PROFILE_READ_BATCH_SIZE = 200;
+
+// Hangs each membership registration's mailing address off the record before
+// the grid is built, read from the member's own profile - the only place an
+// address is kept. The membership coordinator posts to the people who have
+// joined, so the sheet has to carry it.
+//
+// Read at sync time rather than copied onto the registration when it was made,
+// which is the opposite of what coordinator-assignment-copies.js does, and
+// deliberately:
+//
+//   - the sheet is rewritten in full on every sync anyway, so a live read is
+//     self-healing in exactly the way the rest of this module is. A member who
+//     moves and updates their profile is posted to at the new address on the
+//     next sync, with nothing to remember to refresh;
+//   - the memberships already sold get their addresses with no backfill;
+//   - a new field on the registration document would have to be added to
+//     validRegistration() in firestore.rules as well, or the hasOnly list
+//     there would start denying every admin edit of a registration.
+//
+// Membership events only, so no other event's sheet pays for the reads - and
+// they are batched, one request per 200 registrants rather than one per row.
+//
+// Failures are NOT caught here. The caller treats them as a failed sync,
+// records them on the link document and retries on the next change, which is
+// better than writing a column of blanks that reads as "we have no address for
+// these members".
+export async function attachMembershipAddresses(db, event, registrations = []) {
+  if (!isMembershipEvent(event)) {
+    return registrations;
+  }
+
+  const userIds = [...new Set(
+    registrations
+      .map((registration) => String(registration.userId || '').trim())
+      .filter(Boolean)
+  )];
+
+  if (!userIds.length) {
+    return registrations;
+  }
+
+  const addressByUserId = new Map();
+
+  for (let start = 0; start < userIds.length; start += PROFILE_READ_BATCH_SIZE) {
+    const refs = userIds
+      .slice(start, start + PROFILE_READ_BATCH_SIZE)
+      .map((userId) => db.collection('users').doc(userId));
+    // Sequential on purpose: the batches exist to keep one request small, and
+    // firing them all at once would put the size back.
+    const snapshots = await db.getAll(...refs);
+
+    snapshots.forEach((snapshot) => {
+      if (snapshot.exists) {
+        addressByUserId.set(snapshot.id, snapshot.data()?.billingAddress || null);
+      }
+    });
+  }
+
+  // A registration with no userId - an admin-entered one for somebody with no
+  // profile - gets null, which the projection turns into blank cells.
+  return registrations.map((registration) => ({
+    ...registration,
+    membershipAddress: addressByUserId.get(String(registration.userId || '').trim()) || null
+  }));
 }
 
 // Injectable so the ordering below can be tested without reaching Google. The

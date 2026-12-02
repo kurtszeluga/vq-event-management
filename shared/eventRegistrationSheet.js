@@ -62,12 +62,36 @@ export const MEMBERSHIP_ANSWER_HEADERS = [
   'Skills To Share'
 ];
 
+// The member's mailing address, which the membership coordinator needs in
+// order to post to the people who have joined. Membership sheets only, for the
+// same reason as the answers above.
+//
+// Four columns rather than one made-up line, because the coordinator sorts and
+// mail-merges from this - a single 'Address' cell cannot be sorted by ZIP or
+// fed to a label template without being taken apart again. Country is left
+// out: the guild is a local one, every address collected so far is a US one,
+// and the column would be the same word in every row.
+//
+// Unlike the four answers, this is NOT stored on the registration. It is read
+// from the member's profile at sync time - see attachMembershipAddresses in
+// api/_lib/event-registration-sheet.js - so the sheet carries where the member
+// lives now rather than where they lived when they joined, which is the whole
+// point of having it. That also means it fills in for the memberships already
+// taken, with no backfill.
+export const MEMBERSHIP_ADDRESS_HEADERS = [
+  'Street',
+  'City',
+  'State',
+  'ZIP'
+];
+
 export const MEMBERSHIP_REGISTRATION_SHEET_HEADERS = (() => {
   const phoneIndex = REGISTRATION_SHEET_HEADERS.indexOf('Phone');
 
   return [
     ...REGISTRATION_SHEET_HEADERS.slice(0, phoneIndex + 1),
     ...MEMBERSHIP_ANSWER_HEADERS,
+    ...MEMBERSHIP_ADDRESS_HEADERS,
     ...REGISTRATION_SHEET_HEADERS.slice(phoneIndex + 1)
   ];
 })();
@@ -147,7 +171,7 @@ export function partitionExistingGrid(existingValues = [], options = {}) {
   const { headers = REGISTRATION_SHEET_HEADERS } = options;
   const columnCount = headers.length;
   const idColumnIndex = getRegistrationIdColumnIndex(headers);
-  const rows = Array.isArray(existingValues) ? existingValues : [];
+  const rows = realignExistingGrid(existingValues, headers);
   const extrasById = new Map();
   const manualRows = [];
 
@@ -170,6 +194,64 @@ export function partitionExistingGrid(existingValues = [], options = {}) {
   });
 
   return { extrasById, headerExtras: extraPartOf(rows[0], columnCount), manualRows };
+}
+
+// Reads a sheet that was written with an EARLIER set of columns through its
+// own header row, and hands back the same grid laid out in today's columns.
+//
+// This is what makes it safe to add a column. A sheet already in Drive has the
+// old header in row 1 and the old positions in every row below it, so without
+// this the first sync after a column is added reads every cell one place to
+// the left of where it thinks it is: the Registration ID lands in some other
+// column, so every row the app itself wrote looks like a blank id - a
+// coordinator's hand-typed walk-in - and comes back appended below the rewrite
+// as a garbled duplicate of itself, with the coordinator's own columns read as
+// part of the app's region and overwritten.
+//
+// Matching is by header NAME, which is the only thing stable across the
+// change. Where the sheet's own app region ends is taken from its 'Registration
+// ID' heading, because that column is last by construction - everything to its
+// right is the coordinator's and is carried across untouched.
+//
+// Returns the grid unchanged, cheaply, in every ordinary case: a sheet whose
+// header already matches, an empty sheet, or one whose header row has been
+// renamed past recognition (which falls back to the old behaviour rather than
+// guessing).
+export function realignExistingGrid(existingValues = [], headers = REGISTRATION_SHEET_HEADERS) {
+  const rows = Array.isArray(existingValues) ? existingValues : [];
+  const sheetHeaders = Array.isArray(rows[0])
+    ? rows[0].map((cell) => String(cell ?? '').trim())
+    : [];
+  const sheetIdIndex = sheetHeaders.indexOf('Registration ID');
+
+  // Unrecognisable, or already the width we are about to write.
+  if (sheetIdIndex === -1 || sheetIdIndex === headers.length - 1) {
+    return rows;
+  }
+
+  const sheetColumnCount = sheetIdIndex + 1;
+  // Where each of the sheet's own app columns belongs now. A heading this
+  // version no longer has maps nowhere and its cells are dropped, which is
+  // what should happen to a column that has been retired.
+  const movedTo = sheetHeaders
+    .slice(0, sheetColumnCount)
+    .map((heading) => headers.indexOf(heading));
+
+  return [
+    [...headers, ...extraPartOf(rows[0], sheetColumnCount)],
+    ...rows.slice(1).map((row) => {
+      const source = padRow(row, sheetColumnCount);
+      const realigned = new Array(headers.length).fill('');
+
+      movedTo.forEach((target, index) => {
+        if (target !== -1) {
+          realigned[target] = source[index];
+        }
+      });
+
+      return [...realigned, ...extraPartOf(row, sheetColumnCount)];
+    })
+  ];
 }
 
 // Kept as its own export because the rule it encodes - "a blank Registration
@@ -301,12 +383,13 @@ export function buildRegistrationSheetRow(registration = {}, options = {}) {
   // Labels, not stored values: the coordinator reads this sheet, and 'cell'
   // and 'renewing' are what the app calls those answers, not what the member
   // was asked.
-  const membershipAnswers = isMembershipEvent(event)
+  const membershipCells = isMembershipEvent(event)
     ? [
         getMembershipPhoneTypeLabel(registration.membershipPhoneType),
         getMembershipRenewalTypeLabel(registration.membershipRenewalType),
         getMembershipVeteranLabel(registration.membershipVeteran),
-        collapseWhitespace(registration.membershipSkills || '')
+        collapseWhitespace(registration.membershipSkills || ''),
+        ...buildMembershipAddressCells(registration.membershipAddress)
       ]
     : [];
 
@@ -314,7 +397,7 @@ export function buildRegistrationSheetRow(registration = {}, options = {}) {
     registration.name || '',
     registration.email || '',
     registration.phone || '',
-    ...membershipAnswers,
+    ...membershipCells,
     formatSheetDateTime(registration.registrationDate, timeZone),
     registration.status || 'Registered',
     registration.paymentStatus || '',
@@ -323,6 +406,23 @@ export function buildRegistrationSheetRow(registration = {}, options = {}) {
     toSheetNumber(registration.amountPaid),
     collapseWhitespace(registration.paymentNote || ''),
     registration.registrationId || registration.id || ''
+  ];
+}
+
+// The address cells, in MEMBERSHIP_ADDRESS_HEADERS order.
+//
+// A registration with nothing attached - a member with no profile, or one
+// whose profile has never carried an address - gets four blanks rather than a
+// short row, because a row that does not line up with the header puts
+// everything after it in the wrong column.
+function buildMembershipAddressCells(membershipAddress) {
+  const address = membershipAddress || {};
+
+  return [
+    collapseWhitespace(address.street || ''),
+    collapseWhitespace(address.city || ''),
+    collapseWhitespace(address.state || ''),
+    collapseWhitespace(address.postalCode || '')
   ];
 }
 
