@@ -949,7 +949,7 @@ async function createRegistration(db, payload, authorization) {
     );
 
     if (alreadyRegistered) {
-      throw httpError(409, 'An active registration already exists for this email and event.');
+      throw httpError(409, describeDuplicateRegistration(event));
     }
 
     // getEventCostOn, not event.cost: a Membership event is priced by the day
@@ -1479,7 +1479,7 @@ async function beginSquarePaymentReservation(db, payload, authorization) {
     );
 
     if (alreadyRegistered) {
-      throw httpError(409, 'An active registration already exists for this email and event.');
+      throw httpError(409, describeDuplicateRegistration(event));
     }
 
     const activeSeatCount = existingRegistrations.filter(
@@ -2202,6 +2202,18 @@ function getFirstName(name) {
 function getLastName(name) {
   const nameParts = String(name || '').trim().split(/\s+/).filter(Boolean);
   return nameParts.length > 1 ? nameParts.slice(1).join(' ') : '';
+}
+
+// What to say when somebody is already signed up. The accurate sentence - "an
+// active registration already exists for this email and event" - is no use to
+// a member renewing their membership: they are not thinking about
+// registrations or events, and it does not tell them what to do. Both the
+// browser (LookupResult in RegisterPage.jsx) and this endpoint have to say the
+// same thing, so the membership wording lives here and is mirrored there.
+export function describeDuplicateRegistration(event) {
+  return isMembershipEvent(event)
+    ? 'This email address has already been signed up for Guild membership. Please contact the Guild if you need help with it.'
+    : 'An active registration already exists for this email and event.';
 }
 
 // The address this registration ends up storing on the member's profile: what

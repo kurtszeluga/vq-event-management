@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   buildNewMemberProfile,
   canManageWaitlist,
+  describeDuplicateRegistration,
   canReleaseReservation,
   canRegisterOthers,
   getContactDetailsError,
@@ -501,5 +502,38 @@ describe('the profile a membership signup creates', () => {
     for (const key of Object.keys(build())) {
       assert.ok(allowed.includes(key), `validUser() does not allow ${key}`);
     }
+  });
+});
+
+
+describe('what somebody already signed up is told', () => {
+  test('a membership says so in words a member can act on', () => {
+    const message = describeDuplicateRegistration({ eventType: 'Membership' });
+
+    assert.match(message, /already been signed up for Guild membership/);
+    assert.match(message, /contact the Guild/i);
+    // Not the registration-and-event sentence, which means nothing to
+    // somebody renewing their membership.
+    assert.ok(!/registration already exists/.test(message));
+  });
+
+  test('every other event keeps the sentence it had', () => {
+    for (const event of [{ eventType: 'Workshop' }, null]) {
+      assert.equal(
+        describeDuplicateRegistration(event),
+        'An active registration already exists for this email and event.'
+      );
+    }
+  });
+
+  test('the browser and the server say the same thing', () => {
+    // Two copies of a sentence drift. The browser cannot import this module -
+    // it is a Vercel function - so this is what catches it.
+    const source = readFileSync(new URL('../src/pages/RegisterPage.jsx', import.meta.url), 'utf8');
+
+    assert.ok(
+      source.includes('This email address has already been signed up for Guild membership.'),
+      'RegisterPage must show the same membership wording as the API returns'
+    );
   });
 });

@@ -1012,6 +1012,7 @@ function RegisterPage() {
                 state: billingState,
                 street: billingStreet
               }}
+              isMembershipRegistration={isMembershipRegistration}
               lookup={lookup}
               needsProfileEdits={needsProfileEdits}
               onEditProfile={handleStartProfileEdit}
@@ -1549,6 +1550,7 @@ function getExternalReferrerUrl() {
 
 function LookupResult({
   billingAddress,
+  isMembershipRegistration = false,
   lookup,
   needsProfileEdits,
   onEditProfile,
@@ -1571,7 +1573,14 @@ function LookupResult({
   if (lookup.status === 'already-registered') {
     return (
       <div className="form-error">
-        An active registration already exists for this email and event.
+        {isMembershipRegistration
+          // "An active registration already exists for this email and event"
+          // is accurate and unreadable: a member signing up for membership is
+          // not thinking about registrations or events, and the sentence does
+          // not tell them what to do about it.
+          ? 'This email address has already been signed up for Guild membership. '
+            + 'Please contact the Guild if you need help with it.'
+          : 'An active registration already exists for this email and event.'}
       </div>
     );
   }
