@@ -40,7 +40,8 @@ vi.mock('../../src/services/userService.js', () => ({
 }));
 
 vi.mock('../../src/services/registrationService.js', () => ({
-  subscribeToPayments: (onNext) => {
+  fetchMembershipPaymentsForUser: () => Promise.resolve([]),
+  subscribeToMembershipPaymentsForUser: (userIds, onNext) => {
     onNext({ docs: [] });
     return () => {};
   }

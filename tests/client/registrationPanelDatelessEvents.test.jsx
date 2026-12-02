@@ -43,7 +43,7 @@ vi.mock('../../src/services/eventService.js', () => ({
 
 vi.mock('../../src/services/registrationService.js', () => ({
   cancelRegistration: vi.fn(),
-  subscribeToPayments: (onNext) => {
+  subscribeToAllRegistrationPayments: (onNext) => {
     onNext({ docs: [] });
     return () => {};
   },

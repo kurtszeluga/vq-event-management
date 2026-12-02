@@ -28,7 +28,10 @@ import {
   updateUserPasswordByAdmin,
   updateUserProfile
 } from '../../services/userService.js';
-import { subscribeToPayments } from '../../services/registrationService.js';
+import {
+  fetchMembershipPaymentsForUser,
+  subscribeToMembershipPaymentsForUser
+} from '../../services/registrationService.js';
 import {
   buildDisplayName,
   buildBillingAddress,
@@ -140,8 +143,25 @@ function UserControlPanel({
     };
   }, [userIdKey]);
 
+  // Only the expanded member's rows, not the whole payments collection. The
+  // filter buttons, their counts and the edit form all route through
+  // getCurrentMembershipPayment(), which falls back to the profile's own
+  // membershipPayment* fields when no row is loaded - and those are written in
+  // the same operation as every payment row, so the fallback is the same answer,
+  // not a degraded one. Only the Details panel's payment *history* needs the
+  // rows themselves. Keyed by a joined string so the effect does not re-run on
+  // a fresh array identity each render.
+  const detailsUser = users.find((user) => user.id === detailsUserId) || null;
+  const detailsUserKey = [detailsUser?.id, detailsUser?.userId].filter(Boolean).join('|');
+
   useEffect(() => {
-    const unsubscribe = subscribeToPayments(
+    if (!detailsUserKey) {
+      setPayments([]);
+      return undefined;
+    }
+
+    const unsubscribe = subscribeToMembershipPaymentsForUser(
+      detailsUserKey.split('|'),
       (snapshot) => {
         setPayments(snapshot.docs.map((paymentDoc) => ({ id: paymentDoc.id, ...paymentDoc.data() })));
       },
@@ -151,7 +171,7 @@ function UserControlPanel({
     );
 
     return unsubscribe;
-  }, []);
+  }, [detailsUserKey]);
 
   const filteredUsers = getFilteredUsers(
     users,
@@ -194,9 +214,21 @@ function UserControlPanel({
     });
   }, []);
 
-  function startEdit(user) {
+  async function startEdit(user) {
     const billingAddress = user.billingAddress || {};
-    const currentMembershipPayment = getCurrentMembershipPayment(user, payments);
+    // This member's own rows, not `payments` - that holds only the expanded
+    // member's rows now, and Edit is reachable from a collapsed one. If the read
+    // fails we fall back to the profile fields, which carry the same status,
+    // amount and method; only the note's import-mode suffix is lost.
+    let ownPayments = [];
+
+    try {
+      ownPayments = await fetchMembershipPaymentsForUser([user.id, user.userId]);
+    } catch {
+      ownPayments = [];
+    }
+
+    const currentMembershipPayment = getCurrentMembershipPayment(user, ownPayments);
 
     setEditingUserId(user.id);
     setError('');

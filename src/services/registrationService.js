@@ -53,9 +53,57 @@ export function subscribeToUserRegistrations(userId, onNext, onError) {
   return onSnapshot(registrationsQuery, onNext, onError);
 }
 
-export function subscribeToPayments(onNext, onError) {
-  const paymentsQuery = query(paymentsCollection(), orderBy('createdDate', 'desc'));
+// Registration payments only. On 2026-12-02 production held 913 payment documents
+// and 907 of them were entityType 'Membership' with registrationId '' - CSV member
+// import bookkeeping that can never match a registration. The unscoped listener
+// this replaced read all 913 on every panel mount to use the other six, which was
+// the entirety of this project's Google Cloud bill (Firestore read ops was the
+// only non-zero SKU). getPaymentHistoryForRegistration() sorts its own result, so
+// there is deliberately no orderBy here - a lone equality filter needs no
+// composite index, while entityType + orderBy(createdDate) would.
+export function subscribeToAllRegistrationPayments(onNext, onError) {
+  const paymentsQuery = query(paymentsCollection(), where('entityType', '==', 'Registration'));
   return onSnapshot(paymentsQuery, onNext, onError);
+}
+
+// One member's payment rows, for UserControlPanel's expanded Details panel - the
+// only place that needs them. Everything else there reads membershipPayment*
+// off the profile, and every writer of a payment row updates those profile fields
+// in the same operation (api/admin-create-user.js:128,
+// api/admin-update-user-profile.js:193, and the CSV import at
+// configurationService.js:1211/1256), so an empty row set is a missing *history*,
+// never a missing status. Verified against production: all 257 profiles agreed
+// with their latest row. Filtering to entityType stays in
+// getMembershipPaymentHistory() so this remains a single-filter query.
+export function subscribeToMembershipPaymentsForUser(userIds, onNext, onError) {
+  const ids = [...new Set((userIds || []).filter(Boolean))].slice(0, 30);
+
+  if (!ids.length) {
+    onNext({ docs: [] });
+    return () => {};
+  }
+
+  const paymentsQuery = query(paymentsCollection(), where('entityId', 'in', ids));
+  return onSnapshot(paymentsQuery, onNext, onError);
+}
+
+// One-time read of a member's payment rows, for seeding UserControlPanel's edit
+// form. The form has to seed from the latest row rather than from the profile:
+// status, amount and method agree in both places, but the row's note carries the
+// CSV import mode - "Membership marked paid from CSV import (Annual Refresh)."
+// against the profile's "...from CSV import." - for 250 of the 257 profiles in
+// production. Seeding from the profile and saving would quietly shorten that
+// audit note on every one of them.
+export async function fetchMembershipPaymentsForUser(userIds) {
+  const ids = [...new Set((userIds || []).filter(Boolean))].slice(0, 30);
+
+  if (!ids.length) {
+    return [];
+  }
+
+  const snapshot = await getDocs(query(paymentsCollection(), where('entityId', 'in', ids)));
+
+  return snapshot.docs.map((paymentDoc) => ({ id: paymentDoc.id, ...paymentDoc.data() }));
 }
 
 export function subscribeToSquareWebhookEvents(onNext, onError) {

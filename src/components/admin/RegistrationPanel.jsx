@@ -16,7 +16,7 @@ import {
   cancelRegistration,
   manuallyPromoteWaitlisted,
   passWaitlistOffer,
-  subscribeToPayments,
+  subscribeToAllRegistrationPayments,
   subscribeToRegistrations,
   updateRegistrationPayment
 } from '../../services/registrationService.js';
@@ -171,7 +171,7 @@ function RegistrationPanel({
       },
       handleError
     );
-    const unsubscribePayments = subscribeToPayments(
+    const unsubscribePayments = subscribeToAllRegistrationPayments(
       (snapshot) => {
         setPayments(snapshot.docs.map((paymentDoc) => ({
           id: paymentDoc.id,
