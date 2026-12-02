@@ -13,6 +13,7 @@ import {
 import { getRequireMembershipCheck } from './_lib/membership-settings.js';
 import { syncEventRegistrantNames } from './_lib/event-registrant-names.js';
 import { syncEventRegistrationSheet } from './_lib/event-registration-sheet.js';
+import { activatePaidMembership } from './_lib/membership-activation.js';
 import { initializeAdminApp } from './_lib/public-event-feed.js';
 import { verifyFirebaseIdToken } from './_lib/firebase-token.js';
 import { enforceRateLimit } from './_lib/rate-limit.js';
@@ -225,6 +226,14 @@ export default async function handler(request, response) {
     // every branch rather than needing a call in each.
     await syncEventRegistrantNames(db, payload.eventId);
     await syncEventRegistrationSheet(db, payload.eventId);
+    // Paying the dues is what makes somebody a member, so a membership whose
+    // money has arrived activates the profile. One call covers both ways that
+    // can have happened by now: an admin collecting cash at signup, which
+    // lands Paid in the transaction above, and a card payment, which
+    // createRegistration takes and finalizes before it returns. A registrant
+    // who chose to pay later is not paid yet and is activated by Payment
+    // Review instead, through the same function.
+    await activatePaidMembership(db, result.registrationId);
     const confirmationContext = result.confirmationContext;
 
     delete result.confirmationContext;

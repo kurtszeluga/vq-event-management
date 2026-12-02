@@ -3,6 +3,7 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { initializeAdminApp } from './_lib/public-event-feed.js';
 import { syncEventRegistrantNames } from './_lib/event-registrant-names.js';
 import { syncEventRegistrationSheet } from './_lib/event-registration-sheet.js';
+import { activatePaidMembership } from './_lib/membership-activation.js';
 import {
   buildRefundCompletionUpdate,
   classifySquareRefund,
@@ -134,6 +135,10 @@ async function recordSquareWebhookEvent(db, event, request) {
   // encoding which transitions matter here as well as in the projection.
   await syncEventRegistrantNames(db, reconciliation?.context?.eventId || '');
   await syncEventRegistrationSheet(db, reconciliation?.context?.eventId || '');
+  // The backstop for the card path: if this webhook is what first learned the
+  // payment completed, it is also what has to activate the membership.
+  // Idempotent, so it costs one read when the synchronous path already did it.
+  await activatePaidMembership(db, reconciliation?.context?.registrationId || '');
 }
 
 async function buildPaymentReconciliation(db, squarePayment) {

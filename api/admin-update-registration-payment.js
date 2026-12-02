@@ -3,6 +3,7 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { verifyFirebaseIdToken } from './_lib/firebase-token.js';
 import { syncEventRegistrantNames } from './_lib/event-registrant-names.js';
 import { syncEventRegistrationSheet } from './_lib/event-registration-sheet.js';
+import { activatePaidMembership } from './_lib/membership-activation.js';
 import { enforceRateLimit } from './_lib/rate-limit.js';
 import { isSeatHoldingRegistration } from './_lib/registration-capacity.js';
 import { createNextWaitlistOffer } from './_lib/waitlist.js';
@@ -196,6 +197,11 @@ export default async function handler(request, response) {
     // changes who is registered, and the rebuild has to see the settled state.
     await syncEventRegistrantNames(db, before.eventId);
     await syncEventRegistrationSheet(db, before.eventId);
+    // A cash or check payment recorded here is the moment a membership taken
+    // on "I will pay later" becomes paid, so it activates the member the same
+    // way a card payment does. A no-op for every other event type, and for an
+    // update that did not land on Paid.
+    await activatePaidMembership(db, registrationId);
 
     const isRefundCancellation = isRefundCancellationUpdate({
       paymentUpdate: effectivePaymentUpdate,
