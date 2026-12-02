@@ -153,14 +153,22 @@ export async function archiveUserProfile(userId, actorProfile) {
     archivedDate: serverTimestamp(),
     status: 'Inactive',
     updatedDate: serverTimestamp(),
-    // An archived account keeps no admin authority. Demoting here is what makes
-    // the write legal at all: the closing clause of validUserAdminUpdate() only
-    // accepts role Admin alongside status Active, so archiving one while it
-    // stayed Admin was refused outright as "Missing or insufficient
-    // permissions" - the Archive button simply did nothing on an admin row.
-    // A Super User is left alone; the rule accepts that role unconditionally,
-    // and demoting the account able to promote people would be a trap.
-    ...(before.role === 'Admin'
+    // An archived account keeps no admin authority, whatever it had. Demoting
+    // is also what makes the write legal at all: the closing clause of
+    // validUserAdminUpdate() only accepts role Admin alongside status Active,
+    // so archiving one while it stayed Admin was refused outright as "Missing
+    // or insufficient permissions" - the Archive button simply did nothing on
+    // an admin row.
+    //
+    // Super User is in the list on the user's instruction (2026-12-02): an
+    // archived profile that still carries an admin role gets that role back
+    // the moment anything reactivates it, and paying dues now reactivates a
+    // profile. The UI never offers Archive on a Super User row
+    // (canArchiveUser in UserControlPanel.jsx), so this is the belt to that
+    // braces rather than a path anybody walks - and note that demoting the
+    // last Super User leaves nobody able to promote one back, which only
+    // scripts/setupFirstAdmin.mjs can undo.
+    ...(['Admin', 'Super User'].includes(before.role)
       ? { permissions: DEFAULT_USER_PERMISSIONS, role: 'General User' }
       : {})
   };

@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   ACTIVATABLE_MEMBERSHIP_STATUSES,
   activatePaidMembership,
+  isArchivedProfile,
   isPaidMembershipRegistration,
   shouldActivateMembership
 } from '../api/_lib/membership-activation.js';
@@ -77,28 +78,120 @@ test('activating is what puts the member in the directory', async () => {
   assert.equal(directoryWrite.value.name, 'Ada Lovelace');
 });
 
-test('a lapsed membership comes back, an archived one does not', async () => {
-  // Same list as api/admin-create-user.js and admin-update-user-profile.js
-  // apply. Archived is left out of all three on purpose: somebody decided
-  // that about a person, and a card payment should not quietly undo it.
-  assert.deepEqual(ACTIVATABLE_MEMBERSHIP_STATUSES, ['Pending', 'Unknown', 'Inactive']);
+test('a lapsed or archived membership comes back; one already Active is left alone', async () => {
+  // Archived is in the list on the user's instruction: paying dues activates
+  // the membership whatever it was before. Safe to do without weighing admin
+  // authority, because archiving a profile now strips it.
+  assert.deepEqual(ACTIVATABLE_MEMBERSHIP_STATUSES, ['Pending', 'Unknown', 'Inactive', 'Archived']);
 
-  for (const membershipStatus of ['Pending', 'Unknown', 'Inactive']) {
+  for (const membershipStatus of ['Pending', 'Unknown', 'Inactive', 'Archived']) {
     const { db } = activationDb({ profile: { membershipStatus, status: 'Active' } });
 
     assert.equal((await activatePaidMembership(db, 'reg-1')).activated, true, membershipStatus);
   }
 
-  for (const membershipStatus of ['Archived', 'Active']) {
-    const { db, writes } = activationDb({ profile: { membershipStatus, status: 'Active' } });
+  const { db, writes } = activationDb({ profile: { membershipStatus: 'Active', status: 'Active' } });
 
-    assert.equal((await activatePaidMembership(db, 'reg-1')).activated, false, membershipStatus);
-    assert.deepEqual(writes, []);
-  }
+  assert.equal((await activatePaidMembership(db, 'reg-1')).activated, false);
+  assert.deepEqual(writes, []);
 
   // A profile with no membership field at all reads as Unknown, so it
   // activates rather than being skipped for having nothing to compare.
   assert.ok(shouldActivateMembership({}));
+});
+
+test('paying dues lifts the archive as well as the membership', async () => {
+  // Both halves of the rule: "for any archived profile if the user pays their
+  // dues the profile should be reactivated and status as active in both
+  // cases". All three archive markers have to come off - any one of them left
+  // behind keeps the profile out of every list but Archived.
+  const { db, writes } = activationDb({
+    profile: {
+      archivedBy: 'Kurt Szeluga',
+      archivedDate: 'then',
+      membershipStatus: 'Archived',
+      name: 'Ada Lovelace',
+      status: 'Inactive'
+    }
+  });
+  const result = await activatePaidMembership(db, 'reg-1');
+
+  assert.equal(result.activated, true);
+  assert.equal(result.reactivated, true);
+
+  const profileWrite = writes.find((write) => write.path === 'users/user-1');
+
+  assert.equal(profileWrite.value.membershipStatus, 'Active');
+  assert.equal(profileWrite.value.status, 'Active');
+  assert.ok(profileWrite.value.archivedBy, 'archivedBy must be deleted, not left as it was');
+  assert.ok(profileWrite.value.archivedDate);
+
+  // And the reactivated profile reaches the directory, which it could not
+  // while it was archived.
+  const directoryWrite = writes.find((write) => write.path === 'memberDirectoryProfiles/user-1');
+
+  assert.equal(directoryWrite.op, 'set');
+  assert.equal(directoryWrite.value.name, 'Ada Lovelace');
+});
+
+test('an archived admin profile comes back as an ordinary member', async () => {
+  // What went wrong once already: a payment reactivated an admin account.
+  // Archiving strips the role now, so this is the legacy case - a profile
+  // archived before that, whose role would otherwise come straight back.
+  const { db, writes } = activationDb({
+    profile: {
+      archivedBy: 'Kurt Szeluga',
+      membershipStatus: 'Archived',
+      role: 'Admin',
+      status: 'Inactive'
+    }
+  });
+
+  await activatePaidMembership(db, 'reg-1');
+
+  const profileWrite = writes.find((write) => write.path === 'users/user-1');
+
+  assert.equal(profileWrite.value.role, 'General User');
+  assert.deepEqual([...new Set(Object.values(profileWrite.value.permissions))], [false]);
+});
+
+test('a reactivated ordinary member keeps the role it had', async () => {
+  // Nothing to strip, and writing a role over whatever is stored would be a
+  // change this never promised to make.
+  const { db, writes } = activationDb({
+    profile: {
+      archivedBy: 'Kurt Szeluga',
+      membershipStatus: 'Archived',
+      role: 'General User',
+      status: 'Inactive'
+    }
+  });
+
+  await activatePaidMembership(db, 'reg-1');
+
+  const profileWrite = writes.find((write) => write.path === 'users/user-1');
+
+  assert.equal(profileWrite.value.role, undefined);
+  assert.equal(profileWrite.value.permissions, undefined);
+});
+
+test('a profile that is merely Inactive is not dragged back by a payment', async () => {
+  // Not archived: no stamps, no Archived status. An admin made a smaller
+  // decision there, and the signup itself already asked the registrant to
+  // confirm a reactivation before it would take them.
+  const { db, writes } = activationDb({
+    profile: { membershipStatus: 'Inactive', status: 'Inactive' }
+  });
+
+  await activatePaidMembership(db, 'reg-1');
+
+  const profileWrite = writes.find((write) => write.path === 'users/user-1');
+
+  assert.equal(profileWrite.value.membershipStatus, 'Active');
+  assert.equal(profileWrite.value.status, undefined);
+  assert.ok(!isArchivedProfile({ status: 'Inactive' }));
+  assert.ok(isArchivedProfile({ archivedBy: 'Kurt Szeluga' }));
+  assert.ok(isArchivedProfile({ status: 'Archived' }));
 });
 
 test('nothing happens for any other event type', async () => {
