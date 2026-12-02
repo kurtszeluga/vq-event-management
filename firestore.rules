@@ -710,7 +710,19 @@ service cloud.firestore {
         && (!('registrationStatus' in request.resource.data) || request.resource.data.registrationStatus is string)
         && (!('squareRefundId' in request.resource.data) || request.resource.data.squareRefundId is string)
         && request.resource.data.squareTransactionId is string
-        && validStatus(request.resource.data.status, ['Pending', 'Paid', 'Refund Pending', 'Failed', 'Refunded', 'Waived', 'No Charge'])
+        // 'Imported' belongs here, not just on the profile. Commit 9ac7f91
+        // ("Give a CSV-imported membership its own payment status", 2026-08-05)
+        // changed buildCsvMembershipPaymentRecord() from 'Paid' to 'Imported'
+        // and added the value to the membershipPaymentStatus list at line 388 -
+        // but not to this one, which validates the payment row itself. Admin
+        // profile edits kept working because they go through
+        // api/admin-update-user-profile.js on the Admin SDK, which bypasses
+        // rules entirely; the member CSV import is a client-side writeBatch, so
+        // it is the one path rules see. Every Annual Refresh since that date has
+        // been refused with "Missing or insufficient permissions", which names
+        // neither the collection nor the field. Pinned by
+        // tests/rules/payments-csv-import-status.test.js.
+        && validStatus(request.resource.data.status, ['Pending', 'Paid', 'Imported', 'Refund Pending', 'Failed', 'Refunded', 'Waived', 'No Charge'])
         && (!('updatedMembershipSnapshot' in request.resource.data)
           || request.resource.data.updatedMembershipSnapshot is map)
         && request.resource.data.updatedRegistrationSnapshot is map
