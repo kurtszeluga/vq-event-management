@@ -1285,9 +1285,56 @@ function buildCsvReviewNote(existingNote, issues) {
   return existingNote ? `${existingNote} | ${issueText}` : issueText;
 }
 
-function shouldRecordCsvMembershipPayment(existingProfile, importedMembershipStatus, isAnnualRefresh) {
-  return importedMembershipStatus === 'Active'
-    && (isAnnualRefresh || existingProfile.membershipStatus !== 'Active');
+// Firestore returns these as Timestamp objects, but a profile may also be
+// carrying an unresolved serverTimestamp() sentinel or, on older records, an ISO
+// string. Anything unreadable returns null, which makes the guard below fall
+// open and record the row - the safe direction, since a duplicate receipt is a
+// nuisance and a missing one is a member who looks unpaid.
+function toMembershipPaymentDate(value) {
+  if (!value) {
+    return null;
+  }
+
+  const date = typeof value.toDate === 'function' ? value.toDate() : new Date(value);
+
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+// One Annual Refresh receipt per member per calendar year. The July 2026 import
+// put 895 payment rows in the collection in a single afternoon because three
+// Annual Refresh passes each recorded a row for every Active member and nothing
+// stopped the second and third. No membership-year setting exists anywhere in
+// this project, so the calendar year of the profile's own
+// membershipPaymentUpdatedDate stands in for "when did this member last get a
+// receipt" - that field is written in the same batch as every payment row, so it
+// tracks them exactly. Keyed on 'Imported' deliberately: that is the status
+// Annual Refresh itself writes, so this suppresses only its own duplicates and
+// leaves a manually recorded Paid, Waived or Comped member behaving as before.
+function hasAnnualRefreshReceiptThisYear(existingProfile, now) {
+  if ((existingProfile.membershipPaymentStatus || '') !== 'Imported') {
+    return false;
+  }
+
+  const recordedAt = toMembershipPaymentDate(existingProfile.membershipPaymentUpdatedDate);
+
+  return Boolean(recordedAt) && recordedAt.getFullYear() === now.getFullYear();
+}
+
+export function shouldRecordCsvMembershipPayment(
+  existingProfile,
+  importedMembershipStatus,
+  isAnnualRefresh,
+  now = new Date()
+) {
+  if (importedMembershipStatus !== 'Active') {
+    return false;
+  }
+
+  if (!isAnnualRefresh) {
+    return existingProfile.membershipStatus !== 'Active';
+  }
+
+  return !hasAnnualRefreshReceiptThisYear(existingProfile, now);
 }
 
 function buildCsvMembershipPaymentWrite({ actorProfile, importMode, profile, targetProfileId }) {
