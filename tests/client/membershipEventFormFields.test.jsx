@@ -66,6 +66,29 @@ describe('the Membership setup card', () => {
     expect(screen.getByLabelText(/Event Type/).tagName).toBe('INPUT');
   });
 
+  it('fills the membership year in rather than handing over a blank', async () => {
+    // The trap this card has fallen into twice: a field validation requires
+    // but the card never fills, so the save fails with "Please fix the
+    // highlighted fields" and the admin cannot see which. The year is seeded
+    // for a new signup and for an older one saved before the field existed.
+    const { getPaidMembershipYear } = await import('../../shared/membershipDues.js');
+    const thisYear = String(getPaidMembershipYear(Date.now()));
+
+    renderForm({ initialEventType: 'Membership' });
+    expect(screen.getByLabelText(/Membership Year/)).toHaveValue(Number(thisYear));
+
+    cleanup();
+    renderForm({ editingEvent: { eventType: 'Membership', id: 'evt-1', title: 'Guild Membership' } });
+    expect(screen.getByLabelText(/Membership Year/)).toHaveValue(Number(thisYear));
+
+    // And an event that carries one keeps it.
+    cleanup();
+    renderForm({
+      editingEvent: { eventType: 'Membership', id: 'evt-2', membershipYear: 2029, title: '2029 Membership' }
+    });
+    expect(screen.getByLabelText(/Membership Year/)).toHaveValue(2029);
+  });
+
   it('asks for no location', () => {
     renderForm({ initialEventType: 'Membership' });
 
@@ -98,8 +121,12 @@ describe('the Membership setup card', () => {
       description: 'Join or renew your guild membership.',
       eventType: 'Membership',
       listingMode: 'now',
-      // These two ARE on screen for Membership and are the admin's to fill -
-      // the registration window is what opens and closes the signup link.
+      // These ARE on screen for Membership and are the admin's to fill - the
+      // registration window is what opens and closes the signup link, and the
+      // membership year is what the member is told they bought. The year is
+      // seeded when the admin picks the type (see the test below), so the
+      // card never hands them a blank one.
+      membershipYear: '2027',
       registrationCloseAt: '2027-06-30T17:00',
       registrationMode: 'now',
       registrationOpenAt: '2026-11-16T09:00',
@@ -107,6 +134,27 @@ describe('the Membership setup card', () => {
     });
 
     expect(errors).toEqual({});
+  });
+
+  it('refuses a membership year that is not a four-digit year', () => {
+    // It is what the signup page tells the member they bought, so a typo here
+    // sells the wrong year quietly.
+    const base = {
+      ...DEFAULT_EVENT_FORM,
+      description: 'Join or renew your guild membership.',
+      eventType: 'Membership',
+      listingMode: 'now',
+      registrationCloseAt: '2027-06-30T17:00',
+      registrationMode: 'now',
+      registrationOpenAt: '2026-11-16T09:00',
+      title: 'Guild Membership'
+    };
+
+    ['', '27', '20270', 'next year'].forEach((membershipYear) => {
+      expect(validateEventForm({ ...base, membershipYear }).membershipYear).toBeTruthy();
+    });
+
+    expect(validateEventForm({ ...base, membershipYear: '2027' }).membershipYear).toBeUndefined();
   });
 
   it('requires none of the fields it does not show', () => {

@@ -7,6 +7,11 @@ import { lookupAuthAccounts } from './_lib/auth-account.js';
 import { enforceRateLimit } from './_lib/rate-limit.js';
 import { applyServiceAccountLock, normalizeProfileTags } from '../shared/profileTags.js';
 import {
+  MEMBERSHIP_STATUSES,
+  adminRoleIsAllowed,
+  canActivateMembershipOnPayment
+} from '../shared/membershipState.js';
+import {
   EMAIL_CODE_EXPIRATION_MS,
   EMAIL_CODE_MAX_ATTEMPTS,
   generateEmailCode,
@@ -154,9 +159,11 @@ export default async function handler(request, response) {
     const payload = sanitizePayload(request.body || {}, actorProfile, before, targetProfileId);
     const membershipPayment = sanitizeMembershipPayment(request.body?.membershipPayment);
 
+    // Same rule, same list, as api/admin-create-user.js and the dues paid
+    // through the signup - see shared/membershipState.js.
     if (
       membershipPayment?.status === 'Paid'
-      && ['Pending', 'Unknown', 'Inactive'].includes(payload.membershipStatus)
+      && canActivateMembershipOnPayment({ membershipStatus: payload.membershipStatus })
     ) {
       payload.membershipStatus = 'Active';
     }
@@ -317,9 +324,7 @@ function sanitizePayload(payload, actorProfile, before, profileId) {
     : before.role || 'General User';
   const canManageMembershipStatus =
     isSuperUser || actorProfile.permissions?.manageMembershipStatus === true;
-  const requestedMembershipStatus = ['Pending', 'Active', 'Inactive', 'Archived', 'Unknown'].includes(
-    payload.membershipStatus
-  )
+  const requestedMembershipStatus = MEMBERSHIP_STATUSES.includes(payload.membershipStatus)
     ? payload.membershipStatus
     : before.membershipStatus || 'Unknown';
   const requestedMembershipReviewNote = cleanText(payload.membershipReviewNote);
@@ -370,7 +375,9 @@ function getAllowedRoleForMembership({ isSuperUser, membershipStatus, requestedR
     return 'Super User';
   }
 
-  if (isSuperUser && requestedRole === 'Admin' && membershipStatus === 'Active' && status === 'Active') {
+  // Admin authority needs both axes Active, which is the same test the
+  // browser's own role resolver applies - shared/membershipState.js.
+  if (isSuperUser && requestedRole === 'Admin' && adminRoleIsAllowed({ membershipStatus, status })) {
     return 'Admin';
   }
 

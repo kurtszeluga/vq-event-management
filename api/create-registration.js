@@ -4,11 +4,7 @@ import {
   getRegistrationWindowState,
   isWaitlistEnabled
 } from '../shared/registrationWindow.js';
-import {
-  getEventCostOn,
-  isFromEarlierMembershipYear,
-  isMembershipEvent
-} from '../shared/membershipDues.js';
+import { getEventCostOn, isMembershipEvent } from '../shared/membershipDues.js';
 import {
   getMembershipAddressErrors,
   getMembershipAnswerErrors,
@@ -946,10 +942,6 @@ async function createRegistration(db, payload, authorization) {
     }));
     const alreadyRegistered = existingRegistrations.some((registration) =>
       ['Pending Payment', 'Registered', 'Waitlisted'].includes(registration.status)
-        // Last year's membership is not a duplicate of this year's. Membership
-        // is one event that runs for years, so without this a member who
-        // joined once could never renew through it.
-        && !isFromEarlierMembershipYear(registration, event)
         && (
           normalizeEmail(registration.email) === payload.email
           || (profile?.id && registration.userId === (profile.userId || profile.id))
@@ -1480,10 +1472,6 @@ async function beginSquarePaymentReservation(db, payload, authorization) {
     }));
     const alreadyRegistered = existingRegistrations.some((registration) =>
       ['Pending Payment', 'Registered', 'Waitlisted'].includes(registration.status)
-        // Last year's membership is not a duplicate of this year's. Membership
-        // is one event that runs for years, so without this a member who
-        // joined once could never renew through it.
-        && !isFromEarlierMembershipYear(registration, event)
         && (
           normalizeEmail(registration.email) === payload.email
           || (profile?.id && registration.userId === (profile.userId || profile.id))
@@ -2248,10 +2236,16 @@ export function resolveMembershipAddress(profile, profileUpdates = {}) {
 // validUser()'s key list in firestore.rules, which every later client-side
 // edit of this profile has to satisfy.
 //
-// Pending, not Active: dues paid is not the same as membership reviewed, and
-// the coordinator approves it in User Controls like any other new member.
-// Matched by 'membership signup' so the review can see where it came from -
-// the other values that field carries are 'account', 'csv' and 'manual'.
+// Unknown, not Pending or Active. Nobody has claimed anything about this
+// person's membership at the moment this profile is written: the card has not
+// settled yet. Paying is what makes them Active, seconds later, through
+// activatePaidMembership - and if the card fails, Unknown is the truth about
+// them rather than a queue entry nobody is working.
+//
+// Pending is reserved for the one thing that needs a human: a CSV row the
+// import could not make sense of. Matched by 'membership signup' so a review
+// can see where the profile came from - the other values that field carries
+// are 'account', 'csv' and 'manual'.
 //
 // No Auth record is minted here. A profile without one is a state the app
 // already knows how to finish: ensureAuthUserForProfile() in
@@ -2288,7 +2282,7 @@ export function buildNewMemberProfile({
     // rather than only in a log nobody opens.
     membershipReviewNote: reviewNote,
     membershipReviewedBy: '',
-    membershipStatus: 'Pending',
+    membershipStatus: 'Unknown',
     membershipUpdatedDate: now,
     name: buildDisplayName(firstName, lastName) || name || '',
     permissions: getPermissionsForRole('General User', {}),

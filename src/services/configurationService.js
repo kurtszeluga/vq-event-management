@@ -26,6 +26,10 @@ import {
   toGuildTimestampMillis,
   toMembershipDuesSettings
 } from '../../shared/membershipDues.js';
+import {
+  adminRoleIsAllowed,
+  isArchivedProfileRecord
+} from '../../shared/membershipState.js';
 
 const membershipSettingsRef = () => doc(db, 'appSettings', 'membership');
 const paymentSettingsRef = () => doc(db, 'appSettings', 'paymentSettings');
@@ -1678,24 +1682,9 @@ export function getProfilesMissingFromImport(users, importedProfileIds) {
   );
 }
 
-// Whether the ACCOUNT is archived, which is not the same question as the
-// membership status and is not answered by `status` alone.
-//
-// archiveUserProfile() in src/services/userService.js writes status
-// 'Inactive' plus the two stamps - it never writes status 'Archived' - so
-// `status !== 'Archived'` matched every archived account and the Annual
-// Refresh rewrote the lot of them. With the full-set builders now preserving
-// the stamps that rewrite is survivable, but it still has no business
-// touching someone who has left the guild: it would move their
-// membershipUpdatedDate every July and bill them a receipt.
-//
-// Mirrors isArchivedProfile() in UserControlPanel.jsx, which is what the admin
-// reading the list is going by.
-export function isArchivedProfileRecord(profile = {}) {
-  return Boolean(profile.archivedBy)
-    || Boolean(profile.archivedDate)
-    || profile.status === 'Archived';
-}
+// Re-exported from shared/membershipState.js, where the Vercel functions ask
+// the same question. Kept under this name for this module's callers.
+export { isArchivedProfileRecord };
 
 function isSuperUserProfile(profile) {
   return profile?.role === 'Super User';
@@ -1729,7 +1718,9 @@ function getMembershipAllowedRole(profile, membershipStatus) {
     return 'Super User';
   }
 
-  if (membershipStatus === 'Active' && (profile.status || 'Active') === 'Active') {
+  // The same test api/admin-update-user-profile.js applies to a requested
+  // role - shared/membershipState.js - asked here of the stored one.
+  if (adminRoleIsAllowed({ membershipStatus, status: profile.status })) {
     return profile.role || 'General User';
   }
 

@@ -8,6 +8,7 @@ import {
 import {
   formatMonthDay,
   getDayBefore,
+  getPaidMembershipYear,
   normalizeMembershipFeeSchedule,
   readMembershipFeeSchedule
 } from '../../../shared/membershipDues.js';
@@ -483,6 +484,13 @@ function EventForm({
       capacityUnlimited: doesNotUseCapacity ? true : current.capacityUnlimited,
       allowCashCheckPayment: doesNotUseFees ? false : current.allowCashCheckPayment,
       cashCheckOnly: doesNotUseFees ? false : current.cashCheckOnly,
+      // Defaulted to the year the dues taken today would buy, which is the
+      // year this event is almost certainly being created for - one is
+      // usually set up in the autumn, when October's dues already sell the
+      // next year.
+      membershipYear: isMembershipType
+        ? current.membershipYear || String(getPaidMembershipYear(Date.now()))
+        : current.membershipYear,
       allowNonMemberRegistration: isMembershipType
         ? true
         : value === 'Business Listing' || value === 'For Sale' || isLectureType
@@ -1591,6 +1599,24 @@ function EventForm({
           ) : null}
           <div className="form-grid compact">
             <label>
+              <span>Membership Year *</span>
+              <input
+                className={fieldErrors.membershipYear ? 'field-invalid' : ''}
+                max="2100"
+                min="2000"
+                step="1"
+                type="number"
+                value={form.membershipYear}
+                onChange={(event) => updateField('membershipYear', event.target.value)}
+              />
+              <span className="form-help">
+                The year this signup sells. A member who pays is a member for
+                this year, and the signup page tells them so. Dues paid from
+                the full-rate date onwards are for the following year, which is
+                why this is set here rather than read off the calendar.
+              </span>
+            </label>
+            <label>
               <span>Service Fee</span>
               <input
                 min="0"
@@ -2131,6 +2157,14 @@ export function validateEventForm(form) {
     if (form.membershipEarlyStart === form.membershipRegularStart) {
       errors.membershipEarlyStart = 'The two rates cannot start on the same day. Change one in Configuration > Payment Settings.';
     }
+
+    // A four-digit year, because this is what the member is told they bought.
+    // Bounded rather than free: a typo here sells the wrong year quietly.
+    const membershipYear = Number(form.membershipYear);
+
+    if (!Number.isInteger(membershipYear) || membershipYear < 2000 || membershipYear > 2100) {
+      errors.membershipYear = 'Enter the four-digit year this membership covers.';
+    }
   }
 
   if (requiresCapacity && !form.capacityUnlimited && !Number.isInteger(Number(form.capacity))) {
@@ -2403,6 +2437,7 @@ export function buildEventPayload(form, showSupplyListUpload, asDraft) {
     imageUrls: form.imageUrls.map((url) => url.trim()).filter(Boolean).slice(0, MAX_EVENT_IMAGES),
     isPaid: isMembership ? true : form.isPaid === true && hasFees,
     membershipFeeSchedule: isMembership ? membershipFeeSchedule : null,
+    membershipYear: isMembership ? Number(form.membershipYear) : 0,
     listingMode: form.listingMode,
     location: hasSchedule && !isMembership ? toTitleCase(form.location.trim()) : '',
     locationPreset: hasSchedule && !isMembership ? form.locationPreset : '',
@@ -2558,10 +2593,19 @@ function getTimeOptionDisplay(option) {
 
 export function getInitialForm(editingEvent, initialEventType = '') {
   if (!editingEvent) {
+    const eventType = initialEventType || DEFAULT_EVENT_FORM.eventType;
+
     return {
       ...DEFAULT_EVENT_FORM,
-      eventType: initialEventType || DEFAULT_EVENT_FORM.eventType,
-      imageUrls: [...DEFAULT_EVENT_FORM.imageUrls]
+      eventType,
+      imageUrls: [...DEFAULT_EVENT_FORM.imageUrls],
+      // The Membership module opens this card with the type already chosen,
+      // so the type-change handler never runs and the year would arrive
+      // blank - validation would then refuse the save on a field the admin
+      // had no default for.
+      membershipYear: eventType === 'Membership'
+        ? String(getPaidMembershipYear(Date.now()))
+        : DEFAULT_EVENT_FORM.membershipYear
     };
   }
 
@@ -2573,6 +2617,14 @@ export function getInitialForm(editingEvent, initialEventType = '') {
     cost: String(editingEvent.cost ?? 0),
     contactPhone: formatPhoneNumber(editingEvent.contactPhone || ''),
     imageUrls: Array.from({ length: MAX_EVENT_IMAGES }, (_, index) => editingEvent.imageUrls?.[index] || ''),
+    // A Membership event saved before the year was collected carries none, so
+    // it opens with the year today's dues would buy rather than with a blank
+    // the new validation refuses to save. Same treatment as the listing end
+    // date below: fill the suggestion in, where the admin can accept it or
+    // type over it.
+    membershipYear: editingEvent.membershipYear
+      ? String(editingEvent.membershipYear)
+      : (editingEvent.eventType === 'Membership' ? String(getPaidMembershipYear(Date.now())) : ''),
     serviceFee: String(editingEvent.serviceFee ?? '1.00')
   };
 

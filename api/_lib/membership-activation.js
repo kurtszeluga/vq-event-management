@@ -1,5 +1,10 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { isMembershipEvent } from '../../shared/membershipDues.js';
+import {
+  ACTIVATABLE_MEMBERSHIP_STATUSES,
+  canActivateMembershipOnPayment,
+  isArchivedProfileRecord
+} from '../../shared/membershipState.js';
 import { applyMemberDirectorySync } from './member-directory-profile.js';
 // The one server-side source of the permission key set; api/ cannot import
 // src/data/userRoles.js.
@@ -16,38 +21,13 @@ import { getPermissionsForRole } from '../admin-update-user-profile.js';
 // reached it, so a member could pay by card and stay Pending. This is that
 // same rule, applied where the money actually lands.
 //
-// Archived is in the list on the user's instruction (2026-12-02): "for any
-// archived profile if the user pays their dues the profile should be
-// reactivated and status as active in both cases". So dues paid lift an
-// archived membership as readily as a lapsed one. It is safe to do that
-// without a second thought about admin authority because archiving now strips
-// it (archiveUserProfile in src/services/userService.js) - the profile that
-// comes back is a General User.
-//
-// The two admin endpoints that apply this rule when an admin records a payment
-// still stop at Inactive. That is their own call to make: an admin looking at
-// an archived membership can see it and decide, where a member paying online
-// cannot.
-export const ACTIVATABLE_MEMBERSHIP_STATUSES = ['Pending', 'Unknown', 'Inactive', 'Archived'];
-
-// The other half of the same instruction: both statuses, not just membership.
-// A profile is archived by `status` plus the two archive stamps, and all three
-// have to come off together - isArchivedProfile() in UserControlPanel.jsx
-// reads any one of them as archived, which is why clearing only the status
-// would leave the profile invisible in every list but the Archived one.
-// Mirrors isArchivedProfile() in UserControlPanel.jsx exactly, including that
-// a plain Inactive status is NOT archived. An admin who set a profile Inactive
-// without archiving it made a smaller decision, and the registration flow has
-// already had the registrant confirm a reactivation before it would take the
-// signup at all - so there is nothing left here to lift.
-export function isArchivedProfile(profile) {
-  return Boolean(profile?.archivedBy)
-    || Boolean(profile?.archivedDate)
-    || profile?.status === 'Archived';
-}
+// Both of these now live in shared/membershipState.js, which is where the
+// same questions are asked from the browser. Re-exported under the names this
+// module's callers and tests already use.
+export { ACTIVATABLE_MEMBERSHIP_STATUSES, isArchivedProfileRecord as isArchivedProfile };
 
 export function shouldActivateMembership(profile) {
-  return ACTIVATABLE_MEMBERSHIP_STATUSES.includes(profile?.membershipStatus || 'Unknown');
+  return canActivateMembershipOnPayment(profile);
 }
 
 // Whether this registration is a membership whose money has arrived. Waived
@@ -124,7 +104,7 @@ export async function activatePaidMembership(db, registrationId) {
       // recorded weeks later, and a profile archived between registering and
       // paying. Written as the profile that comes back, so the directory sync
       // below sees the finished state.
-      const reactivation = isArchivedProfile(profile)
+      const reactivation = isArchivedProfileRecord(profile)
         ? {
           archivedBy: FieldValue.delete(),
           archivedDate: FieldValue.delete(),

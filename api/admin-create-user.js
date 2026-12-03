@@ -5,6 +5,10 @@ import { getGoogleAccessToken } from './_lib/google-access-token.js';
 import { verifyFirebaseIdToken } from './_lib/firebase-token.js';
 import { applyMemberDirectorySync } from './_lib/member-directory-profile.js';
 import { enforceRateLimit } from './_lib/rate-limit.js';
+import {
+  MEMBERSHIP_STATUSES,
+  canActivateMembershipOnPayment
+} from '../shared/membershipState.js';
 
 let firebaseProjectId = '';
 
@@ -80,9 +84,14 @@ export default async function handler(request, response) {
     const payload = sanitizePayload(request.body || {}, actorProfile);
     const membershipPayment = sanitizeMembershipPayment(request.body?.membershipPayment);
 
+    // Paying the dues is what makes somebody a member, so a payment recorded
+    // as Paid activates the membership. The list of statuses that lifts now
+    // comes from shared/membershipState.js, which is also what the dues paid
+    // through the signup ask - the two had drifted apart over whether an
+    // archived membership lifts, and the user's answer is that it does.
     if (
       membershipPayment?.status === 'Paid'
-      && ['Pending', 'Unknown', 'Inactive'].includes(payload.membershipStatus)
+      && canActivateMembershipOnPayment({ membershipStatus: payload.membershipStatus })
     ) {
       payload.membershipStatus = 'Active';
     }
@@ -234,7 +243,7 @@ function sanitizePayload(payload, actorProfile) {
     ? payload.role
     : 'General User';
   const membershipStatus = canManageMembershipStatus
-    && ['Pending', 'Active', 'Inactive', 'Archived', 'Unknown'].includes(payload.membershipStatus)
+    && MEMBERSHIP_STATUSES.includes(payload.membershipStatus)
       ? payload.membershipStatus
       : '';
   const status = payload.status === 'Inactive' ? 'Inactive' : 'Active';

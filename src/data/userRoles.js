@@ -1,8 +1,13 @@
+import { MEMBERSHIP_STATUSES } from '../../shared/membershipState.js';
+
 export const USER_ROLES = ['Super User', 'Admin', 'General User'];
 
 export const USER_STATUSES = ['Active', 'Inactive'];
 
-export const MEMBERSHIP_STATUS_OPTIONS = ['Pending', 'Active', 'Inactive', 'Archived', 'Unknown'];
+// The five membership statuses live in shared/membershipState.js, where the
+// Vercel functions can reach them too - api/ cannot import from src/. Kept
+// under this name for the admin screens that render it as a dropdown.
+export const MEMBERSHIP_STATUS_OPTIONS = MEMBERSHIP_STATUSES;
 
 // Each description says what the permission actually opens, taken from where
 // the key is read rather than from what its label sounds like. The labels on

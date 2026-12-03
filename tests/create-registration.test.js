@@ -398,12 +398,15 @@ describe('the profile a membership signup creates', () => {
     });
   });
 
-  test('waits for review rather than activating itself', () => {
-    // Dues paid is not membership reviewed. Activating here would hand out
-    // member-only access without anybody approving it.
+  test('claims nothing about the membership until the dues are paid', () => {
+    // Unknown, not Pending: the card has not settled when this is written, so
+    // nobody has claimed anything yet. activatePaidMembership makes them
+    // Active seconds later, and if the card fails Unknown is the truth about
+    // them rather than a queue entry nobody is working. Pending is reserved
+    // for a CSV row somebody has to fix.
     const profile = build();
 
-    assert.equal(profile.membershipStatus, 'Pending');
+    assert.equal(profile.membershipStatus, 'Unknown');
     assert.equal(profile.status, 'Active');
     assert.equal(profile.role, 'General User');
     assert.equal(profile.membershipMatchedBy, 'membership signup');
@@ -539,24 +542,19 @@ describe('what somebody already signed up is told', () => {
 });
 
 
-// The renewal guard. Membership is sold as ONE event running to 2028, and the
-// duplicate check is "one active registration per email per event" - so
-// without a membership year a member who joined once could never renew, and
-// the signup's own "Renewing Membership" answer could never be used.
-describe('a past membership registration does not block a renewal', () => {
-  test('all three duplicate checks ask the same question', () => {
-    // Two in create-registration (the registration itself and the Square
-    // reservation that precedes it) and one in the lookup that decides what
-    // the page says. Any one of them left out would refuse the renewal from a
-    // different direction.
+// A membership event sells one membership year, so the duplicate guard needs
+// no year of its own - one active registration per email per event is one
+// membership per year. Pinned because a previous pass added a year to it and
+// weakened it: the same member could register twice on one event, in January
+// and again in November.
+describe('the duplicate guard is per event, with no year of its own', () => {
+  test('neither check has been given a membership year', () => {
     const createSource = readFileSync(new URL('../api/create-registration.js', import.meta.url), 'utf8');
     const lookupSource = readFileSync(new URL('../api/registration-lookup.js', import.meta.url), 'utf8');
 
-    const createGuards = createSource.match(/!isFromEarlierMembershipYear\(registration, event\)/g) || [];
-
-    assert.equal(createGuards.length, 2, 'both create-registration checks must be scoped');
-    assert.match(lookupSource, /isFromEarlierMembershipYear\(registration, event\)/);
-    // And the lookup has to be given the event to ask it about.
-    assert.match(lookupSource, /findActiveRegistration\(\s*db,\s*eventId,\s*email,[\s\S]{0,80}event\s*\)/);
+    assert.ok(!/coversSameMembershipYear/.test(createSource));
+    assert.ok(!/coversSameMembershipYear/.test(lookupSource));
+    // And they still check what they always did.
+    assert.match(createSource, /\['Pending Payment', 'Registered', 'Waitlisted'\]\.includes\(registration\.status\)/);
   });
 });

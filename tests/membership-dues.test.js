@@ -3,8 +3,7 @@ import test from 'node:test';
 import {
   DEFAULT_MEMBERSHIP_FEE_SCHEDULE,
   getMembershipYear,
-  isFromEarlierMembershipYear,
-  isInCurrentMembershipYear,
+  getPaidMembershipYear,
   toGuildTimestampMillis,
   formatMonthDay,
   getDayBefore,
@@ -319,46 +318,10 @@ test('the year is read in guild time, not the server\'s', () => {
   assert.equal(getMembershipYear('2027-01-01T05:00:00Z'), 2027);
 });
 
-test('a date that cannot be read counts as the current year', () => {
-  // The only dates that cannot be read are ones that have not settled - a
-  // serverTimestamp still in flight - and those were written seconds ago.
-  // Reading them as last year's would let a member register twice.
+test('a date that cannot be read has no year rather than a guessed one', () => {
   assert.equal(getMembershipYear(null), null);
-  assert.ok(isInCurrentMembershipYear(null));
-  assert.ok(isInCurrentMembershipYear(undefined));
-});
-
-test('a registration from a past membership year no longer blocks a renewal', () => {
-  const now = Date.parse('2027-02-01T17:00:00Z');
-
-  assert.ok(isFromEarlierMembershipYear(
-    { registrationDate: '2026-09-15T12:00:00Z' },
-    MEMBERSHIP_EVENT_FOR_YEAR,
-    { now }
-  ));
-  // Including one taken days earlier, over New Year.
-  assert.ok(isFromEarlierMembershipYear(
-    { registrationDate: '2026-12-28T12:00:00Z' },
-    MEMBERSHIP_EVENT_FOR_YEAR,
-    { now }
-  ));
-  // But this year's still stands in the way: nobody buys two memberships for
-  // one year.
-  assert.ok(!isFromEarlierMembershipYear(
-    { registrationDate: '2027-01-20T12:00:00Z' },
-    MEMBERSHIP_EVENT_FOR_YEAR,
-    { now }
-  ));
-});
-
-test('every other event type is untouched by any of it', () => {
-  // A workshop is a single occasion: one active registration per person, for
-  // good, exactly as before.
-  const now = Date.parse('2027-08-01T12:00:00Z');
-  const oldRegistration = { registrationDate: '2020-01-01T12:00:00Z' };
-
-  assert.ok(!isFromEarlierMembershipYear(oldRegistration, { eventType: 'Workshop' }, { now }));
-  assert.ok(!isFromEarlierMembershipYear(oldRegistration, null, { now }));
+  assert.equal(getPaidMembershipYear(null), null);
+  assert.equal(getPaidMembershipYear('not a date'), null);
 });
 
 test('toGuildTimestampMillis reads every shape a stored date arrives in', () => {

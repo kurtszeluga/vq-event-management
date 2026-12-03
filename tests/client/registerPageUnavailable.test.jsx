@@ -112,6 +112,31 @@ describe('RegisterPage when registration is unavailable', () => {
     expect(screen.getByText('Admin dashboard')).toBeTruthy();
   });
 
+  it('tells a member which year their dues cover', async () => {
+    // Dues paid from 1 October are for the following year, so the page a
+    // member reads before paying has to say which year 50 dollars buys -
+    // otherwise November's payment looks like six weeks at full price.
+    const { getPaidMembershipYear } = await import('../../shared/membershipDues.js');
+
+    renderRegisterPage({
+      ...PAID_EVENT,
+      cost: 0,
+      eventType: 'Membership',
+      membershipFeeSchedule: { earlyFee: 25, earlyStart: '07-01', regularFee: 50, regularStart: '10-01' },
+      title: 'Guild Membership'
+    });
+
+    const year = getPaidMembershipYear(Date.now());
+
+    expect(screen.getByText(`Covers Guild membership for ${year}`)).toBeTruthy();
+  });
+
+  it('says nothing about a membership year on any other event type', () => {
+    renderRegisterPage(PAID_EVENT);
+
+    expect(screen.queryByText(/Covers Guild membership/)).toBeNull();
+  });
+
   it('still renders the form when the event is visible and open', () => {
     renderRegisterPage(PAID_EVENT);
 

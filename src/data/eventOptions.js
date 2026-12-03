@@ -127,6 +127,13 @@ export const DEFAULT_EVENT_FORM = {
   membershipEarlyStart: '07-01',
   membershipRegularFee: '50.00',
   membershipRegularStart: '10-01',
+  // Membership only - WHICH membership year this event sells. The guild runs
+  // one event per year ("2027 Annual Guild Membership"), so the event is what
+  // says which year a member just bought. Stored rather than worked out from
+  // the day somebody signs up, because those two disagree at the edges: dues
+  // paid from 1 October buy the following year, so an event still taking
+  // money in its own October would tell a member the wrong year.
+  membershipYear: '',
   ownerName: '',
   presenter: '',
   registrationCloseAt: '',

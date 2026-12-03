@@ -40,7 +40,11 @@ import {
   needsEmailVerification as getNeedsEmailVerification,
   requiresBillingAddress as getRequiresBillingAddress
 } from '../utils/registrationEligibility.js';
-import { getEventCostOn, isMembershipEvent } from '../../shared/membershipDues.js';
+import {
+  getEventCostOn,
+  getPaidMembershipYear,
+  isMembershipEvent
+} from '../../shared/membershipDues.js';
 import { UNLISTED_EVENT_TYPES } from '../data/eventOptions.js';
 import {
   MEMBERSHIP_PHONE_TYPES,
@@ -1707,6 +1711,21 @@ function EventSummary({ event }) {
   const paymentBreakdown = event.isPaid && Number(event.serviceFee || 0) > 0
     ? `${formatCurrency(getEventCostOn(event))} + ${formatCurrency(event.serviceFee || 0)} service fee`
     : '';
+  // Which year the dues being charged actually buy. Needed because the answer
+  // is not always "this one": dues paid from 1 October are for the following
+  // year, so somebody paying 50 dollars in November is buying all of next
+  // year rather than the six weeks left of this one. Saying it here, on the
+  // page they read before paying, is the difference between that rule being
+  // generous and it looking like a mistake.
+  const membershipYear = isMembership && event.isPaid
+    // The event's own year first: the guild runs one event per membership
+    // year, so the event is what says which year this signup sells. Falling
+    // back to the year today's dues would buy covers an event saved before
+    // the field existed.
+    ? Number(event.membershipYear) || getPaidMembershipYear(Date.now(), {
+      schedule: event.membershipFeeSchedule
+    })
+    : null;
   const registrationStartDate = getRegistrationStartDate(event);
   const registrationEndDate = getRegistrationEndDate(event);
 
@@ -1747,6 +1766,9 @@ function EventSummary({ event }) {
           <dd>
             {cost}
             {paymentBreakdown ? <span className="form-help">{paymentBreakdown}</span> : null}
+            {membershipYear ? (
+              <span className="form-help">Covers Guild membership for {membershipYear}</span>
+            ) : null}
           </dd>
         </div>
         {!isMembership ? (

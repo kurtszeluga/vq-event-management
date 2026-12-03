@@ -103,7 +103,14 @@ function SignupPage() {
         membershipMemberId: '',
         membershipReviewNote: '',
         membershipReviewedBy: '',
-        membershipStatus: 'Pending',
+        // Unknown, not Pending: this page creates an ACCOUNT, and nobody has
+        // claimed anything about this person's membership yet - no dues have
+        // been paid and no admin has looked at them. Pending now means one
+        // thing only, "the CSV import found a row somebody has to fix", which
+        // is what makes the review count on the admin dashboard worth
+        // reading. Paying the dues activates this profile either way:
+        // canActivateMembershipOnPayment treats Unknown and Pending alike.
+        membershipStatus: 'Unknown',
         membershipUpdatedDate: serverTimestamp(),
         name: displayName,
         permissions: DEFAULT_USER_PERMISSIONS,

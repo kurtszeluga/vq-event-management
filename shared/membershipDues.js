@@ -155,35 +155,45 @@ export function getMembershipYear(value, options = {}) {
   return guildDateParts(new Date(millis), timeZone).year;
 }
 
-// Whether a stored date belongs to the membership year the guild is in now.
+// WHICH MEMBERSHIP YEAR A PAYMENT BUYS, which is not always the year it was
+// taken in. The guild's answer (2026-12-03): dues paid on or after the day the
+// full rate resumes - 1 October by default - are for the FOLLOWING year.
 //
-// An unreadable date counts as current, which is the safe direction for every
-// caller: the only dates that cannot be read are ones that have not settled
-// yet - a serverTimestamp still in flight - and those were written seconds
-// ago. Reading them as last year's would let a member register twice.
-export function isInCurrentMembershipYear(value, options = {}) {
-  const { now = Date.now() } = options;
-  const year = getMembershipYear(value, options);
-
-  return year === null || year === getMembershipYear(now, options);
-}
-
-// Whether an existing registration belongs to a membership year that has since
-// rolled over - the one case where a past registration must NOT stand in the
-// way of a new one.
+// That is what makes the fee schedule coherent. Reading the three windows as
+// what they buy:
 //
-// Membership is sold as a single event running for years, so "one active
-// registration per email per event" meant a member who joined once could never
-// renew: their first registration stays Registered for good and the duplicate
-// guard refused them every year after. Every other event type is a single
-// occasion, so this is always false for them and their guard is unchanged.
-export function isFromEarlierMembershipYear(registration, event, options = {}) {
-  if (!isMembershipEvent(event)) {
-    return false;
+//   1 Jan - 30 Jun   50 dollars, the current year
+//   1 Jul - 30 Sep   25 dollars, the rest of the current year, half price
+//   1 Oct - 31 Dec   50 dollars, the whole of NEXT year
+//
+// Without this a member paying in November looked like they had bought the six
+// weeks left of the current year at full price, and would have been asked for
+// dues again in January.
+//
+// Derived from the payment date rather than stored on the registration: the
+// date is already there, it cannot drift from itself, and a stored year would
+// need a backfill for every membership sold so far.
+export function getPaidMembershipYear(value, options = {}) {
+  const { schedule = null, timeZone = GUILD_TIME_ZONE } = options;
+  const millis = toGuildTimestampMillis(value);
+
+  if (millis === null) {
+    return null;
   }
 
-  return !isInCurrentMembershipYear(registration?.registrationDate, options);
+  const { monthDay, year } = guildDateParts(new Date(millis), timeZone);
+  const nextYearStart = monthDayValue(normalizeMembershipFeeSchedule(schedule).regularStart);
+
+  return monthDay >= nextYearStart ? year + 1 : year;
 }
+
+// A membership event sells ONE membership year - the guild creates "2027
+// Annual Guild Membership" and so on - so the duplicate-registration guard
+// needs no year of its own: one active registration per email per event
+// already means one membership per year, and the event is what says which.
+// An earlier version of this module carried a coversSameMembershipYear()
+// predicate for that guard; it weakened it, by letting the same member
+// register twice on one event in January and November.
 
 // Fills in anything missing or malformed from the defaults, so a half-written
 // schedule prices at the default rather than at zero.
