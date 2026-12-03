@@ -499,13 +499,21 @@ function ConfigurationPanel({ currentUserProfile }) {
       const skippedText = importResult.skippedSuperUserCount
         ? ` ${importResult.skippedSuperUserCount} Super User row(s) skipped.`
         : '';
+      // Named rather than lumped in with the Super User rows: this one the
+      // admin can act on - reactivate the profile in User Controls and import
+      // again - and silently skipping a paying member would be worse than
+      // saying nothing at all.
+      const archivedText = importResult.skippedArchivedCount
+        ? ` ${importResult.skippedArchivedCount} row(s) matched an archived profile and were skipped`
+          + ' - reactivate those profiles in User Controls if they are members again.'
+        : '';
       const pendingText = importResult.pendingReviewCount
         ? ` ${importResult.pendingReviewCount} row(s) had missing or invalid data and were set to Pending - find them under the Pending filter below.`
         : '';
       setImportMessage(
         memberImportMode === 'annualRefresh'
-          ? `${importResult.importedCount} profiles imported. ${importResult.updatedCount} updated, ${importResult.createdCount} created, ${importResult.inactivatedCount} missing profiles marked inactive membership. ${importResult.reviewCount} phone-only matches need review.${skippedText}${pendingText}`
-          : `${importResult.importedCount} profiles imported. ${importResult.updatedCount} updated, ${importResult.createdCount} created. ${importResult.reviewCount} phone-only matches need review.${skippedText}${pendingText}`
+          ? `${importResult.importedCount} profiles imported. ${importResult.updatedCount} updated, ${importResult.createdCount} created, ${importResult.inactivatedCount} missing profiles marked inactive membership. ${importResult.reviewCount} phone-only matches need review.${skippedText}${archivedText}${pendingText}`
+          : `${importResult.importedCount} profiles imported. ${importResult.updatedCount} updated, ${importResult.createdCount} created. ${importResult.reviewCount} phone-only matches need review.${skippedText}${archivedText}${pendingText}`
       );
       setCsvPreview(null);
     });

@@ -653,6 +653,7 @@ export async function importMembersFromCsvRows(rows, actorProfile, options = {})
   const profilesByPhone = new Map();
   const importedProfileIds = new Set();
   const reviewRows = [];
+  const skippedArchivedRows = [];
   const skippedSuperUserRows = [];
 
   users.forEach((profile) => {
@@ -692,6 +693,20 @@ export async function importMembersFromCsvRows(rows, actorProfile, options = {})
     const phoneMatches = !existingByEmail && profile.normalizedPhone
       ? profilesByPhone.get(profile.normalizedPhone) || []
       : [];
+
+    // An archived account and a roster row saying "member" contradict each
+    // other, and the import is the wrong place to settle it. Writing the row
+    // left an archived account carrying an Active membership - visible only
+    // under the Archived filter in User Controls while reading as a paid-up
+    // member on this card - which is the half-state this pass exists to
+    // remove. Skipped and counted instead, the same as a Super User row: the
+    // admin reactivates the profile in User Controls and imports again, or
+    // leaves them archived on purpose.
+    if (existingByEmail && isArchivedProfileRecord(existingByEmail)) {
+      skippedArchivedRows.push(profile);
+      importedProfileIds.add(existingByEmail.id);
+      return [];
+    }
 
     if (existingByEmail) {
       importedProfileIds.add(existingByEmail.id);
@@ -787,6 +802,7 @@ export async function importMembersFromCsvRows(rows, actorProfile, options = {})
           importedCount: importedProfiles.length,
           inactivatedCount: profilesToInactivate.length,
           reviewCount: reviewRows.length,
+          skippedArchivedCount: skippedArchivedRows.length,
           skippedSuperUserCount: skippedSuperUserRows.length,
           updatedCount: profileWrites.filter((write) => users.some((user) => write.ref.id === user.id)).length
         },
@@ -840,6 +856,7 @@ export async function importMembersFromCsvRows(rows, actorProfile, options = {})
     pendingReviewCount,
     reviewCount: reviewRows.length,
     reviewRows,
+    skippedArchivedCount: skippedArchivedRows.length,
     skippedSuperUserCount: skippedSuperUserRows.length,
     updatedCount
   };
@@ -1480,6 +1497,7 @@ export function buildManualMembershipProfile(profile, existingProfile, profileId
     profileTags: normalizeProfileTags(existingProfile.profileTags),
     role,
     status: existingProfile.status || 'Active',
+    ...preserveArchiveAndReview(existingProfile),
     ...preserveTermsAcceptance(existingProfile),
     updatedDate: serverTimestamp(),
     userId: existingProfile.userId || profileId
@@ -1515,6 +1533,7 @@ export function buildMembershipStatusProfile(profile, membershipStatus) {
     profileTags: Array.isArray(profile.profileTags) ? profile.profileTags : [],
     role,
     status: profile.status || 'Active',
+    ...preserveArchiveAndReview(profile),
     ...preserveTermsAcceptance(profile),
     updatedDate: serverTimestamp(),
     userId: profile.userId || profile.id
@@ -1549,10 +1568,59 @@ export function buildInactivatedMembershipProfile(profile) {
     profileTags: Array.isArray(profile.profileTags) ? profile.profileTags : [],
     role,
     status: profile.status || 'Active',
+    ...preserveArchiveAndReview(profile),
     ...preserveTermsAcceptance(profile),
     updatedDate: serverTimestamp(),
     userId: profile.userId || profile.id
   };
+}
+
+// The fields a FULL-DOCUMENT profile write has to carry forward.
+//
+// Three writers on this card replace the whole users/{id} document -
+// saveMembershipProfile, the membership status change, and the Annual
+// Refresh's inactivation - and a field absent from the payload is a field
+// deleted from the record. Five were absent from all three:
+//
+//   archivedBy, archivedDate      the account archive, which belongs to User
+//                                 Controls and has nothing to do with a
+//                                 membership status. Dropping them
+//                                 un-archived the account silently - the
+//                                 profile kept status Inactive, so afterwards
+//                                 it did not even look archived, it just
+//                                 reappeared in the ordinary list.
+//
+//   membershipReviewNote,         the record of who approved a membership and
+//   membershipReviewedBy,         why, written by
+//   membershipReviewedDate        api/admin-update-user-profile.js and, since
+//                                 2026-12-02, by the signup's duplicate
+//                                 check. The only audit trail membership
+//                                 review has, erased by an unrelated status
+//                                 change.
+//
+// Preserve-if-present, the same shape as preserveTermsAcceptance below:
+// Firestore refuses undefined, and a field that was never set should stay
+// unset rather than be written as an empty one.
+export const PRESERVED_PROFILE_FIELDS = [
+  'archivedBy',
+  'archivedDate',
+  'membershipReviewNote',
+  'membershipReviewedBy',
+  'membershipReviewedDate'
+];
+
+export function preserveArchiveAndReview(profile = {}) {
+  const preserved = {};
+
+  PRESERVED_PROFILE_FIELDS.forEach((field) => {
+    const value = profile[field];
+
+    if (value !== undefined && value !== null && value !== '') {
+      preserved[field] = value;
+    }
+  });
+
+  return preserved;
 }
 
 function preserveTermsAcceptance(profile) {
@@ -1580,10 +1648,29 @@ export function getProfilesMissingFromImport(users, importedProfileIds) {
   return users.filter((profile) =>
     profile.role !== 'Super User'
       && !isServiceAccount(profile)
-      && profile.status !== 'Archived'
+      && !isArchivedProfileRecord(profile)
       && profile.membershipStatus !== 'Archived'
       && !importedProfileIds.has(profile.id)
   );
+}
+
+// Whether the ACCOUNT is archived, which is not the same question as the
+// membership status and is not answered by `status` alone.
+//
+// archiveUserProfile() in src/services/userService.js writes status
+// 'Inactive' plus the two stamps - it never writes status 'Archived' - so
+// `status !== 'Archived'` matched every archived account and the Annual
+// Refresh rewrote the lot of them. With the full-set builders now preserving
+// the stamps that rewrite is survivable, but it still has no business
+// touching someone who has left the guild: it would move their
+// membershipUpdatedDate every July and bill them a receipt.
+//
+// Mirrors isArchivedProfile() in UserControlPanel.jsx, which is what the admin
+// reading the list is going by.
+export function isArchivedProfileRecord(profile = {}) {
+  return Boolean(profile.archivedBy)
+    || Boolean(profile.archivedDate)
+    || profile.status === 'Archived';
 }
 
 function isSuperUserProfile(profile) {
