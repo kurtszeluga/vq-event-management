@@ -1,6 +1,6 @@
 import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { getRequireMembershipCheck } from './_lib/membership-settings.js';
-import { isMembershipEvent } from '../shared/membershipDues.js';
+import { isFromEarlierMembershipYear, isMembershipEvent } from '../shared/membershipDues.js';
 import { initializeAdminApp } from './_lib/public-event-feed.js';
 import { verifyFirebaseIdToken } from './_lib/firebase-token.js';
 import { ensureAuthUserForProfile } from './_lib/auth-account.js';
@@ -598,7 +598,8 @@ async function loadLookupContext(db, email, eventId) {
     db,
     eventId,
     email,
-    profile?.userId || profile?.id || ''
+    profile?.userId || profile?.id || '',
+    event
   );
   const membershipStatus = getMembershipStatus(profile);
   const profileStatus = getProfileStatus(profile);
@@ -775,7 +776,7 @@ async function findUserProfileByEmail(db, email) {
   return { id: docSnapshot.id, ...docSnapshot.data() };
 }
 
-async function findActiveRegistration(db, eventId, email, userId) {
+async function findActiveRegistration(db, eventId, email, userId, event = null) {
   const snapshot = await db
     .collection('registrations')
     .where('eventId', '==', eventId)
@@ -785,6 +786,13 @@ async function findActiveRegistration(db, eventId, email, userId) {
     const registration = docSnapshot.data();
 
     if (!['Pending Payment', 'Registered', 'Waitlisted'].includes(registration.status)) {
+      return false;
+    }
+
+    // Last year's membership does not make this year's a duplicate. The same
+    // test api/create-registration.js applies, so the page and the submit
+    // cannot disagree about whether somebody may renew.
+    if (isFromEarlierMembershipYear(registration, event)) {
       return false;
     }
 

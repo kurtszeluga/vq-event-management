@@ -537,3 +537,26 @@ describe('what somebody already signed up is told', () => {
     );
   });
 });
+
+
+// The renewal guard. Membership is sold as ONE event running to 2028, and the
+// duplicate check is "one active registration per email per event" - so
+// without a membership year a member who joined once could never renew, and
+// the signup's own "Renewing Membership" answer could never be used.
+describe('a past membership registration does not block a renewal', () => {
+  test('all three duplicate checks ask the same question', () => {
+    // Two in create-registration (the registration itself and the Square
+    // reservation that precedes it) and one in the lookup that decides what
+    // the page says. Any one of them left out would refuse the renewal from a
+    // different direction.
+    const createSource = readFileSync(new URL('../api/create-registration.js', import.meta.url), 'utf8');
+    const lookupSource = readFileSync(new URL('../api/registration-lookup.js', import.meta.url), 'utf8');
+
+    const createGuards = createSource.match(/!isFromEarlierMembershipYear\(registration, event\)/g) || [];
+
+    assert.equal(createGuards.length, 2, 'both create-registration checks must be scoped');
+    assert.match(lookupSource, /isFromEarlierMembershipYear\(registration, event\)/);
+    // And the lookup has to be given the event to ask it about.
+    assert.match(lookupSource, /findActiveRegistration\(\s*db,\s*eventId,\s*email,[\s\S]{0,80}event\s*\)/);
+  });
+});

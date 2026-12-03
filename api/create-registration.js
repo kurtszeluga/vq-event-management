@@ -4,7 +4,11 @@ import {
   getRegistrationWindowState,
   isWaitlistEnabled
 } from '../shared/registrationWindow.js';
-import { getEventCostOn, isMembershipEvent } from '../shared/membershipDues.js';
+import {
+  getEventCostOn,
+  isFromEarlierMembershipYear,
+  isMembershipEvent
+} from '../shared/membershipDues.js';
 import {
   getMembershipAddressErrors,
   getMembershipAnswerErrors,
@@ -942,6 +946,10 @@ async function createRegistration(db, payload, authorization) {
     }));
     const alreadyRegistered = existingRegistrations.some((registration) =>
       ['Pending Payment', 'Registered', 'Waitlisted'].includes(registration.status)
+        // Last year's membership is not a duplicate of this year's. Membership
+        // is one event that runs for years, so without this a member who
+        // joined once could never renew through it.
+        && !isFromEarlierMembershipYear(registration, event)
         && (
           normalizeEmail(registration.email) === payload.email
           || (profile?.id && registration.userId === (profile.userId || profile.id))
@@ -1472,6 +1480,10 @@ async function beginSquarePaymentReservation(db, payload, authorization) {
     }));
     const alreadyRegistered = existingRegistrations.some((registration) =>
       ['Pending Payment', 'Registered', 'Waitlisted'].includes(registration.status)
+        // Last year's membership is not a duplicate of this year's. Membership
+        // is one event that runs for years, so without this a member who
+        // joined once could never renew through it.
+        && !isFromEarlierMembershipYear(registration, event)
         && (
           normalizeEmail(registration.email) === payload.email
           || (profile?.id && registration.userId === (profile.userId || profile.id))

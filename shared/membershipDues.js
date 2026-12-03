@@ -60,6 +60,54 @@ function monthDayValue(value) {
 // already on tomorrow's date - on Jun 30 that is the difference between a 50
 // dollar charge and a 25 dollar one.
 function guildMonthDayValue(date, timeZone) {
+  return guildDateParts(date, timeZone).monthDay;
+}
+
+// Every shape a stored date arrives in: a Timestamp server-side, a Timestamp
+// with a different prototype in the browser, an ISO string once a record has
+// been through a JSON round trip, a Date, or plain millis. Lives here, at the
+// bottom of the shared stack, because both the dues year below and the
+// registration sheet's projection need the same reader and neither should own
+// a private copy of it.
+export function toGuildTimestampMillis(value) {
+  if (value === 0) {
+    return 0;
+  }
+
+  if (!value) {
+    return null;
+  }
+
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+
+  if (typeof value.toMillis === 'function') {
+    return value.toMillis();
+  }
+
+  if (typeof value.toDate === 'function') {
+    return value.toDate().getTime();
+  }
+
+  if (typeof value.seconds === 'number') {
+    return value.seconds * 1000;
+  }
+
+  if (value instanceof Date) {
+    return value.getTime();
+  }
+
+  const parsed = Date.parse(String(value));
+
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+// The guild's own calendar reading of an instant: the year, and the month/day
+// as a sortable integer. One Intl call for both, since the pair is always
+// wanted together and the timezone is the whole point - this runtime is UTC,
+// and between 7pm and midnight Eastern the server is already on tomorrow.
+function guildDateParts(date, timeZone) {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     day: '2-digit',
@@ -74,7 +122,67 @@ function guildMonthDayValue(date, timeZone) {
     }
   }
 
-  return Number(read.month) * 100 + Number(read.day);
+  return {
+    monthDay: Number(read.month) * 100 + Number(read.day),
+    year: Number(read.year)
+  };
+}
+
+// THE MEMBERSHIP YEAR: 1 January to 31 December, the guild's own answer
+// (2026-12-03). A membership is for a calendar year.
+//
+// Do NOT confuse this with the fee schedule. Those two dates - 25 dollars from
+// 1 July, 50 from 1 October - are a HALF-PRICE RULE for somebody joining part
+// way through the year, not the year's boundaries. An earlier version of this
+// function anchored the year on earlyStart for exactly that reason and was
+// wrong: it put 3 March in the previous year.
+//
+// Read in guild time, not the server's. This runtime is UTC, so at 8pm Eastern
+// on 31 December the server is already on next year - the same trap
+// getMembershipRateName is written to avoid for the price.
+//
+// Returns a year LABEL rather than a start date, because comparing two labels
+// answers "same membership year?" exactly, with no instant arithmetic anywhere
+// - no midnight to compute, no DST edge to reason about.
+export function getMembershipYear(value, options = {}) {
+  const { timeZone = GUILD_TIME_ZONE } = options;
+  const millis = toGuildTimestampMillis(value);
+
+  if (millis === null) {
+    return null;
+  }
+
+  return guildDateParts(new Date(millis), timeZone).year;
+}
+
+// Whether a stored date belongs to the membership year the guild is in now.
+//
+// An unreadable date counts as current, which is the safe direction for every
+// caller: the only dates that cannot be read are ones that have not settled
+// yet - a serverTimestamp still in flight - and those were written seconds
+// ago. Reading them as last year's would let a member register twice.
+export function isInCurrentMembershipYear(value, options = {}) {
+  const { now = Date.now() } = options;
+  const year = getMembershipYear(value, options);
+
+  return year === null || year === getMembershipYear(now, options);
+}
+
+// Whether an existing registration belongs to a membership year that has since
+// rolled over - the one case where a past registration must NOT stand in the
+// way of a new one.
+//
+// Membership is sold as a single event running for years, so "one active
+// registration per email per event" meant a member who joined once could never
+// renew: their first registration stays Registered for good and the duplicate
+// guard refused them every year after. Every other event type is a single
+// occasion, so this is always false for them and their guard is unchanged.
+export function isFromEarlierMembershipYear(registration, event, options = {}) {
+  if (!isMembershipEvent(event)) {
+    return false;
+  }
+
+  return !isInCurrentMembershipYear(registration?.registrationDate, options);
 }
 
 // Fills in anything missing or malformed from the defaults, so a half-written

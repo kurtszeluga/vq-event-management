@@ -22,6 +22,8 @@ import {
 } from '../../shared/profileTags.js';
 import {
   DEFAULT_MEMBERSHIP_FEE_SCHEDULE,
+  getMembershipYear,
+  toGuildTimestampMillis,
   toMembershipDuesSettings
 } from '../../shared/membershipDues.js';
 
@@ -1323,16 +1325,26 @@ function toMembershipPaymentDate(value) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-// One Annual Refresh receipt per member per calendar year. The July 2026 import
-// put 895 payment rows in the collection in a single afternoon because three
-// Annual Refresh passes each recorded a row for every Active member and nothing
-// stopped the second and third. No membership-year setting exists anywhere in
-// this project, so the calendar year of the profile's own
+// One Annual Refresh receipt per member per MEMBERSHIP year. The July 2026
+// import put 895 payment rows in the collection in a single afternoon because
+// three Annual Refresh passes each recorded a row for every Active member and
+// nothing stopped the second and third. The profile's own
 // membershipPaymentUpdatedDate stands in for "when did this member last get a
-// receipt" - that field is written in the same batch as every payment row, so it
-// tracks them exactly. Keyed on 'Imported' deliberately: that is the status
-// Annual Refresh itself writes, so this suppresses only its own duplicates and
-// leaves a manually recorded Paid, Waived or Comped member behaving as before.
+// receipt" - that field is written in the same batch as every payment row, so
+// it tracks them exactly.
+//
+// The year is the calendar year, which is what the guild means by a
+// membership year - the 1 July and 1 October dates in the fee schedule are a
+// half-price rule for joining part way through, not the year's boundaries.
+// That was already the behaviour here; what changed on 2026-12-03 is that it
+// now asks getMembershipYear in shared/membershipDues.js rather than reading
+// getFullYear() itself, so the refresh, the renewal guard and anything else
+// that needs the year cannot drift apart. It also reads the year in guild
+// time, where getFullYear() read it in the server's.
+//
+// Keyed on 'Imported' deliberately: that is the status Annual Refresh itself
+// writes, so this suppresses only its own duplicates and leaves a manually
+// recorded Paid, Waived or Comped member behaving as before.
 function hasAnnualRefreshReceiptThisYear(existingProfile, now) {
   if ((existingProfile.membershipPaymentStatus || '') !== 'Imported') {
     return false;
@@ -1340,7 +1352,19 @@ function hasAnnualRefreshReceiptThisYear(existingProfile, now) {
 
   const recordedAt = toMembershipPaymentDate(existingProfile.membershipPaymentUpdatedDate);
 
-  return Boolean(recordedAt) && recordedAt.getFullYear() === now.getFullYear();
+  if (!recordedAt) {
+    return false;
+  }
+
+  // A receipt dated after the run is clock skew or a backdated import, and
+  // suppressing this year's receipt because of it would lose a year of dues.
+  // Kept from the calendar-year version, where a later year happened to fall
+  // open by itself.
+  if (recordedAt.getTime() > toGuildTimestampMillis(now)) {
+    return false;
+  }
+
+  return getMembershipYear(recordedAt) === getMembershipYear(now);
 }
 
 export function shouldRecordCsvMembershipPayment(

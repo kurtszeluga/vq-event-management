@@ -12,7 +12,7 @@ import {
   NON_REGISTRABLE_EVENT_TYPES,
   REGISTRATION_WINDOW_MODES
 } from './registrationWindow.js';
-import { isMembershipEvent } from './membershipDues.js';
+import { isMembershipEvent, toGuildTimestampMillis } from './membershipDues.js';
 import {
   getMembershipPhoneTypeLabel,
   getMembershipRenewalTypeLabel,
@@ -449,30 +449,12 @@ function toSheetNumber(value) {
 // Firestore hands back a Timestamp server-side, a Timestamp with a different
 // prototype in the browser, and an ISO string once a record has been through a
 // JSON round trip. All three arrive here.
+//
+// The reader itself moved to shared/membershipDues.js, which sits below this
+// module and needs the same one for the membership year. Kept under this name
+// because it is what the sheet's callers and tests ask for.
 export function toRegistrationDateMillis(value) {
-  if (!value) {
-    return null;
-  }
-
-  if (typeof value.toMillis === 'function') {
-    return value.toMillis();
-  }
-
-  if (typeof value.toDate === 'function') {
-    return value.toDate().getTime();
-  }
-
-  if (typeof value.seconds === 'number') {
-    return value.seconds * 1000;
-  }
-
-  if (value instanceof Date) {
-    return value.getTime();
-  }
-
-  const parsed = Date.parse(String(value));
-
-  return Number.isNaN(parsed) ? null : parsed;
+  return toGuildTimestampMillis(value);
 }
 
 // Written as a plain string in guild wall-clock time rather than as a sheet

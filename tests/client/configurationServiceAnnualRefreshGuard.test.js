@@ -77,6 +77,35 @@ describe('Annual Refresh records one membership receipt per member per year', ()
   });
 });
 
+describe('the year it counts is the guild\'s, read in guild time', () => {
+  // A membership year is 1 January to 31 December. The 1 July and 1 October
+  // dates in the fee schedule are a half-price rule for joining part way
+  // through, not year boundaries - so June and August are ONE membership year.
+  it('does not record twice inside one calendar year', () => {
+    const member = activeImportedMember('2027-06-02T14:00:00.000Z');
+    const august = new Date('2027-08-02T14:00:00.000Z');
+
+    expect(shouldRecordCsvMembershipPayment(member, 'Active', true, august)).toBe(false);
+  });
+
+  it('records again once the year rolls over', () => {
+    const member = activeImportedMember('2026-07-29T19:17:10.939Z');
+    const january = new Date('2027-01-20T14:00:00.000Z');
+
+    expect(shouldRecordCsvMembershipPayment(member, 'Active', true, january)).toBe(true);
+  });
+
+  it('reads the year in guild time rather than the server\'s', () => {
+    // 8pm Eastern on 31 December is already next year in UTC. A receipt
+    // written then belongs to the year the guild was living in, so a refresh
+    // run minutes later must not treat it as last year's and bill again.
+    const member = activeImportedMember('2027-01-01T01:30:00.000Z');
+    const minutesLater = new Date('2027-01-01T02:00:00.000Z');
+
+    expect(shouldRecordCsvMembershipPayment(member, 'Active', true, minutesLater)).toBe(false);
+  });
+});
+
 describe('the other import paths are unchanged', () => {
   it('Add/Update Only records a member who was not already Active', () => {
     const member = { membershipStatus: 'Pending' };

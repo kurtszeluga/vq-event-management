@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DEFAULT_MEMBERSHIP_FEE_SCHEDULE,
+  getMembershipYear,
+  isFromEarlierMembershipYear,
+  isInCurrentMembershipYear,
+  toGuildTimestampMillis,
   formatMonthDay,
   getDayBefore,
   getEventCostOn,
@@ -274,4 +278,99 @@ test('a ZIP+4 passes and a half-typed ZIP does not', () => {
 test('a state that did not come from the dropdown is refused', () => {
   assert.ok(getMembershipAddressErrors({ ...COMPLETE_ADDRESS, state: 'Tennessee' }).billingState);
   assert.ok(getMembershipAddressErrors({ ...COMPLETE_ADDRESS, state: 'T' }).billingState);
+});
+
+
+// THE MEMBERSHIP YEAR: 1 January to 31 December. The two dates in the fee
+// schedule are a half-price rule for joining part way through the year, NOT
+// the year's boundaries - an earlier version of getMembershipYear anchored on
+// 1 July and put 3 March in the wrong year.
+//
+// Membership is sold as one event that runs for years, so without a year the
+// duplicate-registration guard refused every renewal, and the Annual Refresh
+// counted receipts off the server's clock rather than the guild's.
+const MEMBERSHIP_EVENT_FOR_YEAR = { eventType: 'Membership' };
+
+test('the membership year is the calendar year', () => {
+  assert.equal(getMembershipYear('2026-01-01T12:00:00Z'), 2026);
+  assert.equal(getMembershipYear('2026-07-01T12:00:00Z'), 2026);
+  assert.equal(getMembershipYear('2026-12-31T12:00:00Z'), 2026);
+  assert.equal(getMembershipYear('2027-01-01T12:00:00Z'), 2027);
+  assert.equal(getMembershipYear('2027-03-03T12:00:00Z'), 2027);
+});
+
+test('the fee schedule does not move the year', () => {
+  // The half-price rule starts 1 July and the full rate 1 October. Neither is
+  // a year boundary, whatever the schedule says.
+  const schedule = { earlyFee: 25, earlyStart: '09-01', regularFee: 50, regularStart: '12-01' };
+
+  assert.equal(getMembershipYear('2026-08-31T12:00:00Z', { schedule }), 2026);
+  assert.equal(getMembershipYear('2026-09-01T12:00:00Z', { schedule }), 2026);
+  // Still priced by the schedule, which is the part that does vary.
+  assert.equal(getMembershipFeeOn(schedule, { now: Date.parse('2026-09-15T16:00:00Z') }), 25);
+  assert.equal(getMembershipFeeOn(schedule, { now: Date.parse('2026-12-15T16:00:00Z') }), 50);
+});
+
+test('the year is read in guild time, not the server\'s', () => {
+  // This runtime is UTC. At 8pm Eastern on 31 December it is already next year
+  // in UTC, and a renewal taken then belongs to the year the member is living
+  // in, not the server's.
+  assert.equal(getMembershipYear('2027-01-01T00:30:00Z'), 2026);
+  assert.equal(getMembershipYear('2027-01-01T05:00:00Z'), 2027);
+});
+
+test('a date that cannot be read counts as the current year', () => {
+  // The only dates that cannot be read are ones that have not settled - a
+  // serverTimestamp still in flight - and those were written seconds ago.
+  // Reading them as last year's would let a member register twice.
+  assert.equal(getMembershipYear(null), null);
+  assert.ok(isInCurrentMembershipYear(null));
+  assert.ok(isInCurrentMembershipYear(undefined));
+});
+
+test('a registration from a past membership year no longer blocks a renewal', () => {
+  const now = Date.parse('2027-02-01T17:00:00Z');
+
+  assert.ok(isFromEarlierMembershipYear(
+    { registrationDate: '2026-09-15T12:00:00Z' },
+    MEMBERSHIP_EVENT_FOR_YEAR,
+    { now }
+  ));
+  // Including one taken days earlier, over New Year.
+  assert.ok(isFromEarlierMembershipYear(
+    { registrationDate: '2026-12-28T12:00:00Z' },
+    MEMBERSHIP_EVENT_FOR_YEAR,
+    { now }
+  ));
+  // But this year's still stands in the way: nobody buys two memberships for
+  // one year.
+  assert.ok(!isFromEarlierMembershipYear(
+    { registrationDate: '2027-01-20T12:00:00Z' },
+    MEMBERSHIP_EVENT_FOR_YEAR,
+    { now }
+  ));
+});
+
+test('every other event type is untouched by any of it', () => {
+  // A workshop is a single occasion: one active registration per person, for
+  // good, exactly as before.
+  const now = Date.parse('2027-08-01T12:00:00Z');
+  const oldRegistration = { registrationDate: '2020-01-01T12:00:00Z' };
+
+  assert.ok(!isFromEarlierMembershipYear(oldRegistration, { eventType: 'Workshop' }, { now }));
+  assert.ok(!isFromEarlierMembershipYear(oldRegistration, null, { now }));
+});
+
+test('toGuildTimestampMillis reads every shape a stored date arrives in', () => {
+  const millis = Date.parse('2026-03-04T15:30:00.000Z');
+
+  assert.equal(toGuildTimestampMillis({ toMillis: () => millis }), millis);
+  assert.equal(toGuildTimestampMillis({ toDate: () => new Date(millis) }), millis);
+  assert.equal(toGuildTimestampMillis({ seconds: millis / 1000 }), millis);
+  assert.equal(toGuildTimestampMillis(new Date(millis)), millis);
+  assert.equal(toGuildTimestampMillis('2026-03-04T15:30:00.000Z'), millis);
+  assert.equal(toGuildTimestampMillis(millis), millis);
+  assert.equal(toGuildTimestampMillis(0), 0);
+  assert.equal(toGuildTimestampMillis(null), null);
+  assert.equal(toGuildTimestampMillis('not a date'), null);
 });
