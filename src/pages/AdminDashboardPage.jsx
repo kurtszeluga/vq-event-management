@@ -588,7 +588,7 @@ function AdminDashboardPage() {
         {!activeModule && (canManageAnyEvents || isSuperUser || canAddUsers) ? (
           <div className="empty-state">
             <h2>Choose what you want to manage</h2>
-            <p>Use Manage/Edit above to open events, listings, user profiles, or setup tools - Registrations lives inside the tab for the events it belongs to, and Payment Review is in the alert strip above.</p>
+            <p>Use Manage/Edit above to open events, listings, registrations, user profiles, or setup tools - Payment Review is in the alert strip above.</p>
           </div>
         ) : null}
         {canManageAnyEvents && activeModule === 'event-details' ? (
