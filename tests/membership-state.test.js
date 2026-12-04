@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   ACTIVATABLE_MEMBERSHIP_STATUSES,
+  membershipDuesAreCurrent,
   MEMBERSHIP_STATUSES,
   adminRoleIsAllowed,
   canActivateMembershipOnPayment,
@@ -126,4 +127,22 @@ test('Pending means one thing: a CSV row somebody has to fix', () => {
 
   // And Unknown activates on payment exactly as Pending did.
   assert.ok(canActivateMembershipOnPayment({ membershipStatus: 'Unknown' }));
+});
+
+
+test('dues are current at or after this year, not only equal to it', () => {
+  // Found by testing on test: a payment recorded in December stamps the
+  // FOLLOWING year, because dues from 1 October buy next year. An equality
+  // test called that member lapsed - so a reactivation brought them back
+  // Inactive the day after they paid.
+  const now = Date.parse('2026-12-04T17:00:00Z');
+
+  assert.ok(membershipDuesAreCurrent({ membershipYearPaid: 2027 }, { now }));
+  assert.ok(membershipDuesAreCurrent({ membershipYearPaid: 2026 }, { now }));
+  assert.ok(!membershipDuesAreCurrent({ membershipYearPaid: 2025 }, { now }));
+
+  // Nothing recorded is not paid up, and neither is a junk value.
+  assert.ok(!membershipDuesAreCurrent({}, { now }));
+  assert.ok(!membershipDuesAreCurrent(null, { now }));
+  assert.ok(!membershipDuesAreCurrent({ membershipYearPaid: 'this year' }, { now }));
 });

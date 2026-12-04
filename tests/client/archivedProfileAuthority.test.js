@@ -165,6 +165,26 @@ describe('reactivating a profile', () => {
     expect(reactivatedPayload().membershipStatus).toBe('Active');
   });
 
+  it('counts dues paid for a FUTURE year as current', async () => {
+    // The bug live testing found. Dues paid from 1 October buy the following
+    // year, so in December a member who has just paid carries next year -
+    // and an equality test called them lapsed and reactivated them Inactive.
+    const { getMembershipYear } = await import('../../shared/membershipDues.js');
+
+    h.profile = {
+      membershipStatus: 'Archived',
+      membershipYearPaid: getMembershipYear(Date.now()) + 1,
+      name: 'Grace Hopper',
+      role: 'General User'
+    };
+
+    const { reactivateUserProfile } = await import('../../src/services/userService.js');
+
+    await reactivateUserProfile('user-1', { name: 'Guild Owner' });
+
+    expect(reactivatedPayload().membershipStatus).toBe('Active');
+  });
+
   it('does not count last year\'s dues as this year\'s', async () => {
     const { getMembershipYear } = await import('../../shared/membershipDues.js');
 

@@ -16,7 +16,7 @@ import { db } from '../lib/firebase.js';
 import { applyMemberDirectorySync, syncMemberDirectoryProfile } from './memberDirectoryProfile.js';
 import { DEFAULT_USER_PERMISSIONS } from '../data/userRoles.js';
 import { isServiceAccount } from '../../shared/profileTags.js';
-import { getMembershipYear } from '../../shared/membershipDues.js';
+import { membershipDuesAreCurrent } from '../../shared/membershipState.js';
 
 const usersCollection = () => collection(db, 'users');
 const auditLogsCollection = () => collection(db, 'auditLogs');
@@ -219,7 +219,7 @@ export async function reactivateUserProfile(userId, actorProfile) {
   // not "their dues are settled" - so unless they are paid up for the current
   // membership year, the membership reads Inactive and paying is what makes
   // them Active again (activatePaidMembership).
-  const paidForThisYear = Number(before.membershipYearPaid) === getMembershipYear(Date.now());
+  const paidForThisYear = membershipDuesAreCurrent(before);
   const after = {
     archivedBy: deleteField(),
     archivedDate: deleteField(),

@@ -17,6 +17,8 @@
 // and a shared module that tried to produce both would have to know which
 // runtime it was in.
 
+import { getMembershipYear } from './membershipDues.js';
+
 export const MEMBERSHIP_STATUSES = ['Pending', 'Active', 'Inactive', 'Archived', 'Unknown'];
 
 // The statuses a paid membership lifts to Active.
@@ -28,6 +30,21 @@ export const MEMBERSHIP_STATUSES = ['Pending', 'Active', 'Inactive', 'Archived',
 //
 // Active is absent because there is nothing to do, not because it is refused.
 export const ACTIVATABLE_MEMBERSHIP_STATUSES = ['Pending', 'Unknown', 'Inactive', 'Archived'];
+
+// Whether this member's dues are current - the question "are they paid up?"
+// asked of membershipYearPaid rather than of a status somebody set by hand.
+//
+// At or AFTER the current year, not equal to it. Dues paid from 1 October buy
+// the FOLLOWING year, so in December a member who has just paid carries 2027
+// while the guild is still living in 2026 - and they are the most paid-up
+// person in the room. An equality test called them lapsed, which is how this
+// was found: a payment recorded in December reactivated as Inactive.
+export function membershipDuesAreCurrent(profile, options = {}) {
+  const { now = Date.now() } = options;
+  const paidFor = Number(profile?.membershipYearPaid);
+
+  return Number.isInteger(paidFor) && paidFor >= getMembershipYear(now, options);
+}
 
 export function readMembershipStatus(profile) {
   const status = profile?.membershipStatus;

@@ -6,6 +6,7 @@ import {
   normalizeProfileTags
 } from '../../data/profileTags.js';
 import { DEFAULT_US_STATE, US_STATES } from '../../data/usStates.js';
+import { membershipDuesAreCurrent } from '../../../shared/membershipState.js';
 import {
   MEMBERSHIP_PAYMENT_STATUSES,
   normalizeMembershipPayment
@@ -1903,8 +1904,14 @@ function describeArchiveToggle(user) {
   const who = user.name || user.email || 'this profile';
 
   if (isArchivedProfile(user)) {
-    return `Reactivate "${who}"? The profile becomes active again. Their Guild`
-      + ' membership stays inactive until the dues for this year are paid.';
+    // Said accurately either way: a member whose dues are recorded comes back
+    // as a member, and one whose are not does not. Saying "stays inactive" to
+    // somebody who is paid up would be a lie the next screen contradicts.
+    return membershipDuesAreCurrent(user)
+      ? `Reactivate "${who}"? The profile becomes active again, and their Guild`
+        + " membership is restored to Active - this year's dues are recorded."
+      : `Reactivate "${who}"? The profile becomes active again. Their Guild`
+        + ' membership stays inactive until the dues for this year are paid.';
   }
 
   const membership = getDisplayMembershipStatus(user);
