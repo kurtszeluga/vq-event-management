@@ -37,16 +37,43 @@ function assertAllowed(fn) {
 // requireMembershipCheck must only affect the membership-STATUS gate. These
 // pin the two gates it must never touch, so a future edit can't accidentally
 // widen its scope.
-test('requireMembershipCheck does not affect the "no profile at all" gate', () => {
+test('somebody with no record is refused only while membership checking is on', () => {
+  // Changed deliberately on 2026-12-04. The gate used to refuse a
+  // profile-less registrant whatever requireMembershipCheck said, so a real
+  // member missing from an incomplete roster was told to contact an
+  // administrator. With checking OFF - the guild's rollout position - a
+  // registration on a members-only event is taken as coming from a member and
+  // createRegistration creates their profile.
   assertRefused(
     () => validateRegistrationEligibility(OPEN_EVENT, {
       membershipStatus: 'Unknown',
       profile: null,
       profileStatus: '',
-      requireMembershipCheck: false
+      requireMembershipCheck: true
     }),
     403
   );
+
+  assertAllowed(() => validateRegistrationEligibility(OPEN_EVENT, {
+    membershipStatus: 'Unknown',
+    profile: null,
+    profileStatus: '',
+    requireMembershipCheck: false
+  }));
+});
+
+test('an event that allows non-members never asks any of this', () => {
+  for (const requireMembershipCheck of [true, false]) {
+    assertAllowed(() => validateRegistrationEligibility(
+      { ...OPEN_EVENT, allowNonMemberRegistration: true },
+      {
+        membershipStatus: 'Unknown',
+        profile: null,
+        profileStatus: '',
+        requireMembershipCheck
+      }
+    ));
+  }
 });
 
 test('requireMembershipCheck does not affect the reactivation-confirmation gate', () => {
@@ -380,6 +407,7 @@ describe('the profile a membership signup creates', () => {
       lastName: 'Lovelace',
       name: 'Ada Lovelace',
       phone: '(865) 555-0100',
+      source: 'membership signup',
       termsVersion: 'Membership Terms v3',
       userId: 'user-new',
       ...overrides
@@ -409,7 +437,6 @@ describe('the profile a membership signup creates', () => {
     assert.equal(profile.membershipStatus, 'Unknown');
     assert.equal(profile.status, 'Active');
     assert.equal(profile.role, 'General User');
-    assert.equal(profile.membershipMatchedBy, 'membership signup');
   });
 
   test('grants nothing', () => {
@@ -420,12 +447,25 @@ describe('the profile a membership signup creates', () => {
     assert.deepEqual([...new Set(Object.values(permissions))], [false]);
   });
 
-  test('records what was agreed to', () => {
+  test('records what was agreed to, and claims nothing when nothing was', () => {
     assert.equal(build().termsAccepted, true);
     assert.equal(build().termsVersion, 'Membership Terms v3');
-    // A signup that somehow carried no version still names the agreement,
-    // since the profile is the record of it.
-    assert.equal(build({ termsVersion: '' }).termsVersion, 'Membership Terms');
+
+    // A profile created by a CLASS registration takes no agreement at all, so
+    // it carries none of these fields rather than a hollow claim that
+    // something was accepted.
+    const fromRegistration = build({ source: 'registration', termsVersion: '' });
+
+    assert.ok(!('termsAccepted' in fromRegistration));
+    assert.ok(!('termsAcceptedDate' in fromRegistration));
+    assert.ok(!('termsVersion' in fromRegistration));
+  });
+
+  test('says where the record came from', () => {
+    // What the reviewer needs: somebody who joined and paid, or somebody a
+    // members-only event assumed was a member.
+    assert.equal(build().membershipMatchedBy, 'membership signup');
+    assert.equal(build({ source: 'registration' }).membershipMatchedBy, 'registration');
   });
 
   test('stores the email exactly as the lookup will search for it', () => {
@@ -461,13 +501,18 @@ describe('the profile a membership signup creates', () => {
   // The three lines that make the feature work, pinned at the source like
   // tests/admin-user-write-no-undefined.test.js does: the whole thing happens
   // inside one Firestore transaction, which no unit test here can drive.
-  test('is created only for a membership, only when there is none, and is what the registration points at', () => {
+  test('is created when the registration assumes membership, and is what it points at', () => {
     const source = readFileSync(new URL('../api/create-registration.js', import.meta.url), 'utf8');
 
     assert.match(
       source,
-      /const newMemberProfileRef = membershipRegistration && !profile/,
-      'a profile must be created for a membership with no profile, and for nothing else'
+      /const registrationAssumesMembership = membershipRegistration\s*\|\| !event\.allowNonMemberRegistration;/,
+      'a members-only event must assume the registrant is a member'
+    );
+    assert.match(
+      source,
+      /const newMemberProfileRef = registrationAssumesMembership && !profile/,
+      'and a profile is created only when there is none'
     );
     assert.match(
       source,

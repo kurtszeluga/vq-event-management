@@ -616,7 +616,12 @@ async function loadLookupContext(db, email, eventId) {
 }
 
 export function buildPublicLookupResponse(context) {
-  if (!context.profile && !context.allowNonMemberRegistration) {
+  // Refused before the code is even sent only while membership checking is
+  // ON. With it off, a members-only event takes the registrant as a member
+  // and create-registration makes their profile - so the signup has to be
+  // allowed to start. See validateRegistrationEligibility, which applies the
+  // same condition to the request itself.
+  if (!context.profile && !context.allowNonMemberRegistration && context.requireMembershipCheck) {
     return {
       allowNonMemberRegistration: false,
       profileExists: false,
@@ -823,6 +828,16 @@ export function getVerifiedLookupStatus({
 
   if (!profile && allowNonMemberRegistration) {
     return 'non-member-registration-allowed';
+  }
+
+  // Nobody on file, on a members-only event, with checking off: the guild's
+  // rollout position is that this is a member who is not in the roster yet,
+  // and registering creates their profile. Its own status rather than
+  // 'non-member-registration-allowed', because the page says something
+  // different - this person is being taken FOR a member, not waved through
+  // as a guest.
+  if (!profile && !requireMembershipCheck) {
+    return 'new-member-registration-allowed';
   }
 
   return 'membership-not-found';

@@ -63,11 +63,18 @@ test('an existing registration still wins over everything else', () => {
   );
 });
 
-test('no profile and no non-member allowance is membership-not-found regardless of requireMembershipCheck', () => {
-  for (const requireMembershipCheck of [true, false]) {
-    assert.equal(
-      getVerifiedLookupStatus(context({ profile: null, requireMembershipCheck })),
-      'membership-not-found'
-    );
-  }
+test('no profile on a members-only event depends on requireMembershipCheck', () => {
+  // Changed on 2026-12-04. Nobody on file used to be refused either way,
+  // which turned away real members missing from an incomplete roster. With
+  // checking OFF the guild's position is that this is a member who is not on
+  // file yet, and registering creates their profile; with it ON they are
+  // refused as before.
+  assert.equal(
+    getVerifiedLookupStatus(context({ profile: null, requireMembershipCheck: true })),
+    'membership-not-found'
+  );
+  assert.equal(
+    getVerifiedLookupStatus(context({ profile: null, requireMembershipCheck: false })),
+    'new-member-registration-allowed'
+  );
 });

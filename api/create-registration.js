@@ -1041,10 +1041,15 @@ async function createRegistration(db, payload, authorization) {
     const membershipRegistration = isMembershipEvent(event);
     // Resolved up here because two things need it: the check below that a
     // membership carries an address at all, and the profile created further
-    // down for a member who does not have one yet.
-    const membershipAddress = membershipRegistration
-      ? resolveMembershipAddress(profile, profileUpdates)
-      : null;
+    // down for somebody who does not have one yet.
+    //
+    // Computed for every registration, not only a membership. A paid class
+    // collects a billing address for the card, and for a registrant with no
+    // profile that address used to be handed to Square and then dropped -
+    // profileUpdates are only applied to a profile that already exists. Now
+    // that a members-only registration creates the profile, it may as well
+    // keep what they typed.
+    const resolvedBillingAddress = resolveMembershipAddress(profile, profileUpdates);
 
     // Checked here as well as in the browser. The browser's copy is what makes
     // the form usable; this is what makes the answers trustworthy, since the
@@ -1072,7 +1077,7 @@ async function createRegistration(db, payload, authorization) {
       // what was typed today if anything was, otherwise what the returning
       // member's profile already carries - because that is the one the sheet
       // will show.
-      const addressErrors = getMembershipAddressErrors(membershipAddress);
+      const addressErrors = getMembershipAddressErrors(resolvedBillingAddress);
 
       if (Object.keys(addressErrors).length) {
         // An admin registering somebody else cannot type an address on their
@@ -1098,7 +1103,19 @@ async function createRegistration(db, payload, authorization) {
     // the profile it created - and means neither can exist without the other.
     // Membership only: joining the guild is what makes somebody a member, and
     // a non-member registering for a public workshop is not joining anything.
-    const newMemberProfileRef = membershipRegistration && !profile
+    // Which registrations imply the person is a member, and so deserve a
+    // profile: a membership signup, obviously - and any event that does NOT
+    // allow non-members, because a members-only event is one the guild expects
+    // only members to be on. That is the user's rollout position while there
+    // is no complete roster to import: assume a member, create the record,
+    // and let membership checking sort it out later.
+    //
+    // An event that allows non-members creates nothing. There is nothing to
+    // assume about who signs up for an open event, and filling User Controls
+    // with one-off attendees would make the guild's own people list useless.
+    const registrationAssumesMembership = membershipRegistration
+      || !event.allowNonMemberRegistration;
+    const newMemberProfileRef = registrationAssumesMembership && !profile
       ? db.collection('users').doc()
       : null;
     const userId = profile?.userId || profile?.id || newMemberProfileRef?.id || '';
@@ -1245,7 +1262,10 @@ async function createRegistration(db, payload, authorization) {
 
     if (newMemberProfileRef) {
       transaction.set(newMemberProfileRef, buildNewMemberProfile({
-        billingAddress: membershipAddress,
+        // Whatever they typed: required and complete for a membership,
+        // whatever the card needed for a paid class, and empty for a free
+        // event - written either way, so every profile has the same shape.
+        billingAddress: resolvedBillingAddress,
         email: payload.email,
         firstName: registrantFirstName,
         lastName: registrantLastName,
@@ -1254,7 +1274,11 @@ async function createRegistration(db, payload, authorization) {
         // the profile stores it the way every other profile does.
         phone: profileUpdates.phone || payload.phone,
         reviewNote: describePossibleMemberRecords(possibleDuplicates),
-        termsVersion: payload.termsVersion,
+        source: membershipRegistration ? 'membership signup' : 'registration',
+        // ONLY a membership signup takes the guild's terms. A class
+        // registration asks for no agreement, so a profile created from one
+        // must not claim it gave any.
+        termsVersion: membershipRegistration ? payload.termsVersion : '',
         userId: newMemberProfileRef.id
       }));
       // Deliberately NOT synced into memberDirectoryProfiles: a Pending
@@ -1687,8 +1711,25 @@ export function validateRegistrationEligibility(
     return;
   }
 
-  if (!profile) {
+  // No record of this person at all.
+  //
+  // Refused only while membership checking is ON. With it off - the guild's
+  // position during the rollout, since there is no complete membership roster
+  // to import yet - a registration on a members-only event is taken as coming
+  // from a member, and createRegistration creates their profile rather than
+  // turning away somebody who really is one. That gate used to be
+  // unconditional, so a real member missing from the roster was told to
+  // contact an administrator.
+  //
+  // An event that ALLOWS non-members never reaches this line, and no profile
+  // is created for those: there is nothing to assume about who registers for
+  // an open event.
+  if (!profile && requireMembershipCheck) {
     throw httpError(403, 'We could not find a Guild membership record for this email address. Guild membership is required to register. Please contact an administrator for assistance.');
+  }
+
+  if (!profile) {
+    return;
   }
 
   if (!event.allowNonMemberRegistration && requireMembershipCheck && membershipStatus !== 'Active') {
@@ -2259,7 +2300,8 @@ export function buildNewMemberProfile({
   name,
   phone,
   reviewNote = '',
-  termsVersion,
+  source = 'registration',
+  termsVersion = '',
   userId
 }) {
   const now = FieldValue.serverTimestamp();
@@ -2273,7 +2315,11 @@ export function buildNewMemberProfile({
     email,
     firstName,
     lastName,
-    membershipMatchedBy: 'membership signup',
+    // Where the record came from, for whoever reviews it: 'membership signup'
+    // for somebody who joined and paid, 'registration' for somebody a
+    // members-only event assumed was a member. The other values this field
+    // carries are 'account', 'csv' and 'manual'.
+    membershipMatchedBy: source,
     membershipMemberId: '',
     // Carries whatever the duplicate check found, so a signup that may be a
     // second record for somebody the guild already has says so on the profile
@@ -2290,10 +2336,12 @@ export function buildNewMemberProfile({
     status: 'Active',
     // The membership terms this signup accepted, which the registration
     // records too. A member record that cannot name what was agreed is not
-    // evidence of anything.
-    termsAccepted: true,
-    termsAcceptedDate: now,
-    termsVersion: termsVersion || 'Membership Terms',
+    // evidence of anything - so a profile created by a class registration,
+    // which asks for no agreement, carries none of these fields at all
+    // rather than a hollow claim that something was accepted.
+    ...(termsVersion
+      ? { termsAccepted: true, termsAcceptedDate: now, termsVersion }
+      : {}),
     updatedDate: now,
     userId
   };

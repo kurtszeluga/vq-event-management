@@ -1606,6 +1606,18 @@ function LookupResult({
     );
   }
 
+  if (lookup.status === 'new-member-registration-allowed') {
+    return (
+      <div className="registration-lookup-card">
+        <strong>No Profile Yet</strong>
+        <span>
+          We do not have a member profile for this email address. Registering
+          will create one from the details you enter.
+        </span>
+      </div>
+    );
+  }
+
   if (lookup.status === 'profile-verification-required') {
     return (
       <div className="registration-lookup-card">
