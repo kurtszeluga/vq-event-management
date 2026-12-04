@@ -1102,12 +1102,11 @@ async function createRegistration(db, payload, authorization) {
       ? db.collection('users').doc()
       : null;
     const userId = profile?.userId || profile?.id || newMemberProfileRef?.id || '';
-    // Matching is by email alone, so a returning member who signs up with a
-    // new address looks like a stranger - and before this check they would
-    // have been given a second profile with nobody told, while the first one
-    // kept their history and their past dues. The phone and the member roster
-    // are the two places the rest of the app looks for a member, so they are
-    // what is looked at here.
+    // The lookup matches by email alone, so a returning member who signs up
+    // with a new address looks like a stranger - and before this check they
+    // would have been given a second profile with nobody told, while the first
+    // one kept their history and their past dues. The phone is the identifier
+    // left to look at.
     //
     // A match does not stop the signup: a shared household phone is a genuine
     // match between two genuine members. It writes a note on the new profile
@@ -1117,7 +1116,6 @@ async function createRegistration(db, payload, authorization) {
     // way that matters.
     const possibleDuplicates = newMemberProfileRef
       ? await findPossibleMemberRecords(db, {
-        email: payload.email,
         phoneValues: [profileUpdates.phone, payload.phone]
       })
       : [];

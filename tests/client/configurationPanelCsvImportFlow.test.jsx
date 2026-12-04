@@ -121,22 +121,23 @@ describe('CSV import: rows with issues import as Pending instead of being exclud
     expect(screen.getByRole('button', { name: 'Import 3 Profiles' })).not.toBeDisabled();
   });
 
-  it('says when a row matched an archived profile and what to do about it', async () => {
-    // The import will not write an Active membership onto an archived
-    // account - that half-state reads as a paid-up member on one card and as
-    // archived on another - so it skips the row. Silently skipping a paying
-    // member would be worse than the half-state, hence the message.
+  it('names the archived profiles it brought back, rather than counting them', async () => {
+    // A roster row for an archived profile is the admin saying they are a
+    // member again, so the import reactivates them - the same thing paying by
+    // card does. The file is hand-maintained though, so a stale row would
+    // resurrect somebody who has left: naming them puts that in front of the
+    // admin while they are still reading the result.
     const user = userEvent.setup();
 
     importMembersFromCsvRowsMock.mockResolvedValue({
       createdCount: 0,
       importedCount: 2,
       pendingReviewCount: 0,
+      reactivatedArchivedNames: ['Nancy Adams', 'Judy Egan'],
       reviewCount: 0,
       reviewRows: [],
-      skippedArchivedCount: 1,
       skippedSuperUserCount: 0,
-      updatedCount: 1
+      updatedCount: 2
     });
 
     render(<ConfigurationPanel currentUserProfile={{ id: 'admin-1', name: 'Admin' }} />);
@@ -152,9 +153,8 @@ describe('CSV import: rows with issues import as Pending instead of being exclud
     await user.click(screen.getByRole('button', { name: 'Import 2 Profiles' }));
 
     expect(
-      await screen.findByText(/1 row\(s\) matched an archived profile and were skipped/)
+      await screen.findByText(/2 archived profile\(s\) were reactivated: Nancy Adams, Judy Egan/)
     ).toBeTruthy();
-    expect(await screen.findByText(/reactivate those profiles in User Controls/)).toBeTruthy();
   });
 
   it('reports how many rows were set to Pending for review after import completes', async () => {

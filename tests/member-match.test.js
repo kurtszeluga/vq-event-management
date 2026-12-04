@@ -12,11 +12,15 @@ import { SERVICE_ACCOUNT_TAG } from '../shared/profileTags.js';
 // email is the only thing the lookup matches on - so this is what stands
 // between a returning member with a new address and a second, empty copy of
 // their own record.
+//
+// Profiles only, since 2026-12-03: the `members` roster this also used to
+// check was deleted, having had no reader, no reachable writer and no rows. A
+// profile IS the member record now.
 
 // Collects the queries made as well as answering them, because WHICH queries
 // are made is half of what is being tested: the match has to work against a
 // phone stored the way every profile in production stores it.
-function matchDb({ members = [], users = [] } = {}) {
+function matchDb({ users = [] } = {}) {
   const queries = [];
 
   return {
@@ -26,8 +30,7 @@ function matchDb({ members = [], users = [] } = {}) {
           get: async () => {
             queries.push(`${name}.${field}=${value}`);
 
-            const rows = name === 'users' ? users : members;
-            const docs = rows
+            const docs = users
               .filter((row) => row[field] === value)
               .map((row) => ({ data: () => row, id: row.id }));
 
@@ -47,18 +50,16 @@ const EXISTING_PROFILE = {
   phone: '(865) 555-0100'
 };
 
-test('a returning member signing up with a new email is spotted by their phone', () => {
+test('a returning member signing up with a new email is spotted by their phone', async () => {
   // The case this exists for. Nothing matches on the new address, so without
   // the phone they are a stranger.
-  return findPossibleMemberRecords(matchDb({ users: [EXISTING_PROFILE] }), {
-    email: 'ada.lovelace@example.com',
+  const matches = await findPossibleMemberRecords(matchDb({ users: [EXISTING_PROFILE] }), {
     phoneValues: ['(865) 555-0100']
-  }).then((matches) => {
-    assert.equal(matches.length, 1);
-    assert.equal(matches[0].id, 'user-1');
-    assert.equal(matches[0].kind, 'profile');
-    assert.equal(matches[0].matchedOn, 'phone');
   });
+
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].id, 'user-1');
+  assert.equal(matches[0].name, 'Ada Lovelace');
 });
 
 test('a phone stored in another shape is still found', async () => {
@@ -67,7 +68,6 @@ test('a phone stored in another shape is still found', async () => {
   // are queried too.
   const stored = { ...EXISTING_PROFILE, phone: '8655550100' };
   const matches = await findPossibleMemberRecords(matchDb({ users: [stored] }), {
-    email: 'new@example.com',
     phoneValues: ['(865) 555-0100']
   });
 
@@ -76,7 +76,6 @@ test('a phone stored in another shape is still found', async () => {
 
 test('one profile is reported once however many of the phone shapes hit it', async () => {
   const matches = await findPossibleMemberRecords(matchDb({ users: [EXISTING_PROFILE] }), {
-    email: 'new@example.com',
     phoneValues: ['(865) 555-0100', '8655550100', '865-555-0100']
   });
 
@@ -84,72 +83,42 @@ test('one profile is reported once however many of the phone shapes hit it', asy
 });
 
 test('a role mailbox is not a duplicate of a person', async () => {
-  // Its membership is locked Active and nothing in the roster speaks for it -
-  // the same exclusion the Membership Sync makes.
+  // Its membership and profile are both locked Active, so it would match
+  // anything sharing the guild's main number.
   const serviceAccount = {
     ...EXISTING_PROFILE,
     id: 'user-service',
     profileTags: [SERVICE_ACCOUNT_TAG]
   };
   const matches = await findPossibleMemberRecords(matchDb({ users: [serviceAccount] }), {
-    email: 'new@example.com',
     phoneValues: ['(865) 555-0100']
   });
 
   assert.deepEqual(matches, []);
 });
 
-test('the member roster is checked on both email and phone', async () => {
-  const roster = {
-    email: 'Ada@Example.com',
-    id: 'member-1',
-    name: 'Ada Lovelace',
-    normalizedEmail: 'ada@example.com',
-    normalizedPhone: '8655550100'
-  };
-  const byEmail = await findPossibleMemberRecords(matchDb({ members: [roster] }), {
-    email: 'ada@example.com',
-    phoneValues: ['(212) 555-0199']
-  });
-
-  assert.equal(byEmail.length, 1);
-  assert.equal(byEmail[0].kind, 'roster');
-  assert.equal(byEmail[0].matchedOn, 'email');
-
-  const byPhone = await findPossibleMemberRecords(matchDb({ members: [roster] }), {
-    email: 'different@example.com',
-    phoneValues: ['(865) 555-0100']
-  });
-
-  assert.equal(byPhone.length, 1);
-  assert.equal(byPhone[0].matchedOn, 'phone');
-});
-
-test('somebody genuinely new matches nothing', async () => {
+test('somebody genuinely new matches nothing, and nothing else is read', async () => {
   const db = matchDb({ users: [EXISTING_PROFILE] });
-  const matches = await findPossibleMemberRecords(db, {
-    email: 'grace@example.com',
-    phoneValues: ['(212) 555-0199']
-  });
+  const matches = await findPossibleMemberRecords(db, { phoneValues: ['(212) 555-0199'] });
 
   assert.deepEqual(matches, []);
-  // And the queries it asked are the ones that could have answered.
-  assert.ok(db.queries.some((query) => query === 'users.phone=(212) 555-0199'));
-  assert.ok(db.queries.some((query) => query === 'members.normalizedEmail=grace@example.com'));
+  assert.ok(db.queries.includes('users.phone=(212) 555-0199'));
+  // Only profiles: the roster this used to check as well is gone.
+  assert.ok(db.queries.every((query) => query.startsWith('users.')));
 });
 
-test('a half-typed phone is not queried as a match', async () => {
-  // Three digits would match a column of profiles if a stored value ever
-  // happened to be that short. Only a whole number is worth matching on.
+test('a half-typed phone is queried as typed and nothing is invented from it', async () => {
+  // Three digits must not be expanded into a formatted number that would
+  // match a stranger.
   const db = matchDb({ users: [EXISTING_PROFILE] });
 
-  await findPossibleMemberRecords(db, { email: 'grace@example.com', phoneValues: ['865'] });
+  await findPossibleMemberRecords(db, { phoneValues: ['865'] });
 
-  assert.ok(!db.queries.some((query) => query.startsWith('members.normalizedPhone')));
+  assert.deepEqual(db.queries, ['users.phone=865']);
   assert.deepEqual(buildPhoneQueryValues(['865']), ['865']);
 });
 
-test('nothing is queried for a signup carrying neither email nor phone', async () => {
+test('nothing is queried for a signup carrying no phone', async () => {
   const db = matchDb({ users: [EXISTING_PROFILE] });
   const matches = await findPossibleMemberRecords(db, {});
 
@@ -159,13 +128,13 @@ test('nothing is queried for a signup carrying neither email nor phone', async (
 
 test('the note names who to look at, and says it is not a refusal', () => {
   const note = describePossibleMemberRecords([
-    { email: 'ada@example.com', id: 'user-1', kind: 'profile', matchedOn: 'phone', name: 'Ada Lovelace' }
+    { email: 'ada@example.com', id: 'user-1', name: 'Ada Lovelace' }
   ]);
 
   assert.match(note, /Possible duplicate/);
   assert.match(note, /check before activating/);
   assert.match(note, /Ada Lovelace ada@example\.com/);
-  assert.match(note, /existing profile, same phone/);
+  assert.match(note, /an existing profile with the same phone number/);
 });
 
 test('a clean signup gets no note at all rather than a reassuring one', () => {
@@ -179,8 +148,6 @@ test('the note stays short enough to store on the profile', () => {
   const many = new Array(40).fill(null).map((_, index) => ({
     email: `member${index}@example.com`,
     id: `user-${index}`,
-    kind: 'profile',
-    matchedOn: 'phone',
     name: `Member Number ${index}`
   }));
 

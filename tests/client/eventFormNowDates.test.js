@@ -16,7 +16,17 @@ vi.mock('../../src/services/configurationService.js', () => ({
 
 const { getListingEndDefault, stampNowDates } = await import('../../src/components/admin/EventForm.jsx');
 
-const today = new Date().toISOString().slice(0, 10);
+// The guild's own date, not the server's. toISOString() reads UTC, which is
+// already tomorrow between 7pm and midnight Eastern - so this test failed
+// every evening while the code it checks was right. stampNowDates stamps
+// guild-local dates on purpose; see GUILD_TIME_ZONE in
+// shared/registrationWindow.js.
+const today = new Intl.DateTimeFormat('en-CA', {
+  day: '2-digit',
+  month: '2-digit',
+  timeZone: 'America/New_York',
+  year: 'numeric'
+}).format(new Date());
 const FUTURE = '2099-11-30T09:00';
 
 describe('stampNowDates', () => {

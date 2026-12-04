@@ -36,7 +36,6 @@ const paymentSettingsRef = () => doc(db, 'appSettings', 'paymentSettings');
 const emailInstructionsRef = () => doc(db, 'appSettings', 'emailInstructions');
 const directorySettingsRef = () => doc(db, 'appSettings', 'directorySettings');
 const registrationSheetSettingsRef = () => doc(db, 'appSettings', 'registrationSheets');
-const membersCollection = () => collection(db, 'members');
 const usersCollection = () => collection(db, 'users');
 const eventLocationsCollection = () => collection(db, 'eventLocationDefaults');
 const eventTimeOptionsCollection = () => collection(db, 'eventTimeDefaults');
@@ -243,11 +242,6 @@ export function subscribeToEmailInstructions(onNext, onError) {
     },
     onError
   );
-}
-
-export function subscribeToMembers(onNext, onError) {
-  const membersQuery = query(membersCollection(), orderBy('name', 'asc'));
-  return onSnapshot(membersQuery, onNext, onError);
 }
 
 // Unordered on purpose. Firestore drops a document that has no value for the
@@ -551,23 +545,6 @@ export async function sendEmailInstructionsTest({ areaId, instructions, recipien
   return result;
 }
 
-export async function saveMember(member, actorProfile) {
-  const batch = writeBatch(db);
-  const memberRef = member.id ? doc(db, 'members', member.id) : doc(membersCollection());
-  const payload = buildMemberPayload(member, memberRef.id);
-
-  batch.set(memberRef, payload, { merge: true });
-  await addMembershipSyncWrites(batch, [payload]);
-  addConfigurationAuditLog(batch, {
-    actorProfile,
-    after: payload,
-    entityId: memberRef.id,
-    summary: `Saved member "${payload.name || payload.email || payload.phone}"`
-  });
-
-  return batch.commit();
-}
-
 export async function saveMembershipProfile(profile, actorProfile) {
   const batch = writeBatch(db);
   const profileRef = profile.id ? doc(db, 'users', profile.id) : doc(usersCollection());
@@ -659,7 +636,7 @@ export async function importMembersFromCsvRows(rows, actorProfile, options = {})
   const profilesByPhone = new Map();
   const importedProfileIds = new Set();
   const reviewRows = [];
-  const skippedArchivedRows = [];
+  const reactivatedArchivedNames = [];
   const skippedSuperUserRows = [];
 
   users.forEach((profile) => {
@@ -700,23 +677,40 @@ export async function importMembersFromCsvRows(rows, actorProfile, options = {})
       ? profilesByPhone.get(profile.normalizedPhone) || []
       : [];
 
-    // An archived account and a roster row saying "member" contradict each
-    // other, and the import is the wrong place to settle it. Writing the row
-    // left an archived account carrying an Active membership - visible only
-    // under the Archived filter in User Controls while reading as a paid-up
-    // member on this card - which is the half-state this pass exists to
-    // remove. Skipped and counted instead, the same as a Super User row: the
-    // admin reactivates the profile in User Controls and imports again, or
-    // leaves them archived on purpose.
-    if (existingByEmail && isArchivedProfileRecord(existingByEmail)) {
-      skippedArchivedRows.push(profile);
-      importedProfileIds.add(existingByEmail.id);
-      return [];
+    // A row for an archived profile is the admin saying this person is a
+    // member again, and in Annual Refresh mode it carries a payment receipt -
+    // so it reactivates them, exactly as dues paid by card do
+    // (api/_lib/membership-activation.js). The guild's rule, and the user's
+    // words: for any archived profile, if the member pays, the profile is
+    // reactivated and active on both axes.
+    //
+    // An earlier pass skipped these rows instead, which left the one member
+    // who renews by check needing a manual reactivation the import only
+    // hinted at. The risk now runs the other way - the roster file is
+    // hand-maintained, so a stale row for somebody who has died or left would
+    // bring them back - which is why the import names everyone it
+    // reactivated rather than reporting a count. A wrong one is then visible
+    // at once and re-archiving is a click.
+    const reactivation = existingByEmail && isArchivedProfileRecord(existingByEmail)
+      ? {
+        archivedBy: deleteField(),
+        archivedDate: deleteField(),
+        status: 'Active'
+      }
+      : null;
+
+    if (reactivation) {
+      reactivatedArchivedNames.push(
+        existingByEmail.name || existingByEmail.email || profile.name || existingByEmail.id
+      );
     }
 
     if (existingByEmail) {
       importedProfileIds.add(existingByEmail.id);
-      const value = buildImportedExistingProfile(existingByEmail, profile, 'email', termsVersion);
+      const value = {
+        ...buildImportedExistingProfile(existingByEmail, profile, 'email', termsVersion),
+        ...(reactivation || {})
+      };
 
       if (profile.issues.length) {
         pendingReviewCount += 1;
@@ -807,8 +801,8 @@ export async function importMembersFromCsvRows(rows, actorProfile, options = {})
           createdCount: profileWrites.filter((write) => !users.some((user) => write.ref.id === user.id)).length,
           importedCount: importedProfiles.length,
           inactivatedCount: profilesToInactivate.length,
+          reactivatedArchivedCount: reactivatedArchivedNames.length,
           reviewCount: reviewRows.length,
-          skippedArchivedCount: skippedArchivedRows.length,
           skippedSuperUserCount: skippedSuperUserRows.length,
           updatedCount: profileWrites.filter((write) => users.some((user) => write.ref.id === user.id)).length
         },
@@ -860,40 +854,12 @@ export async function importMembersFromCsvRows(rows, actorProfile, options = {})
     importedCount: importedProfiles.length,
     inactivatedCount: profilesToInactivate.length,
     pendingReviewCount,
+    reactivatedArchivedNames,
     reviewCount: reviewRows.length,
     reviewRows,
-    skippedArchivedCount: skippedArchivedRows.length,
     skippedSuperUserCount: skippedSuperUserRows.length,
     updatedCount
   };
-}
-
-export async function archiveMember(member, actorProfile) {
-  const batch = writeBatch(db);
-  const archivedBy = actorProfile?.name || actorProfile?.email || 'Unknown Admin';
-  const payload = {
-    archivedBy,
-    archivedDate: serverTimestamp(),
-    status: 'Archived',
-    updatedDate: serverTimestamp()
-  };
-
-  batch.update(doc(db, 'members', member.id), payload);
-  await addMembershipSyncWrites(batch, [{
-    ...member,
-    memberId: member.memberId || member.id,
-    status: 'Archived'
-  }]);
-  addConfigurationAuditLog(batch, {
-    action: 'Archive',
-    actorProfile,
-    after: payload,
-    before: member,
-    entityId: member.id,
-    summary: `Archived member "${member.name || member.email || member.phone}"`
-  });
-
-  return batch.commit();
 }
 
 export async function archiveMembershipProfile(profile, actorProfile) {
@@ -922,35 +888,6 @@ export async function archiveMembershipProfile(profile, actorProfile) {
     before: profile,
     entityId: profile.id,
     summary: `Archived membership for "${profile.name || profile.email || profile.phone}"`
-  });
-
-  return batch.commit();
-}
-
-export async function reactivateMember(member, actorProfile) {
-  const batch = writeBatch(db);
-  const payload = {
-    archivedBy: deleteField(),
-    archivedDate: deleteField(),
-    status: 'Active',
-    updatedDate: serverTimestamp()
-  };
-
-  batch.update(doc(db, 'members', member.id), payload);
-  await addMembershipSyncWrites(batch, [{
-    ...member,
-    memberId: member.memberId || member.id,
-    status: 'Active'
-  }]);
-  addConfigurationAuditLog(batch, {
-    action: 'Reactivate',
-    actorProfile,
-    after: {
-      status: 'Active'
-    },
-    before: member,
-    entityId: member.id,
-    summary: `Reactivated member "${member.name || member.email || member.phone}"`
   });
 
   return batch.commit();
@@ -1145,28 +1082,6 @@ export async function deleteEventTimeDefault(timeOption, actorProfile) {
   });
 
   return batch.commit();
-}
-
-function buildMemberPayload(member, memberId) {
-  const email = cleanText(member.email).toLowerCase();
-  const firstName = cleanText(member.firstName);
-  const lastName = cleanText(member.lastName);
-  const name = cleanText(member.name || [firstName, lastName].filter(Boolean).join(' '));
-  const phone = cleanText(member.phone);
-
-  return {
-    email,
-    firstName,
-    lastName,
-    memberId,
-    name,
-    normalizedEmail: email,
-    normalizedPhone: normalizePhone(phone),
-    notes: cleanText(member.notes),
-    phone,
-    status: getValidMemberStatus(member.status),
-    updatedDate: serverTimestamp()
-  };
 }
 
 // A malformed email/phone from the CSV is never written as-is - that would
@@ -1753,85 +1668,6 @@ export function getMembershipDemotion(profile, membershipStatus) {
   };
 }
 
-async function addMembershipSyncWrites(batch, members) {
-  const writes = await getMembershipSyncWrites(members);
-
-  writes.forEach((write) => {
-    batch.set(write.ref, write.value, { merge: true });
-    applyMemberDirectorySync(batch, write.ref.id, write.directorySource);
-  });
-}
-
-async function getMembershipSyncWrites(members) {
-  const snapshot = await getDocs(usersCollection());
-  const syncByUserId = new Map();
-
-  members.forEach((member) => {
-    const memberEmail = cleanText(member.normalizedEmail || member.email).toLowerCase();
-    const memberPhone = normalizePhone(cleanText(member.normalizedPhone || member.phone));
-
-    if (!memberEmail && !memberPhone) {
-      return;
-    }
-
-    snapshot.docs.forEach((userDoc) => {
-      const user = userDoc.data();
-      const userEmail = cleanText(user.email).toLowerCase();
-      const userPhone = normalizePhone(cleanText(user.phone));
-      const matchedBy = memberEmail && userEmail && memberEmail === userEmail
-        ? 'email'
-        : memberPhone && userPhone && memberPhone === userPhone
-          ? 'phone'
-          : '';
-
-      if (!matchedBy) {
-        return;
-      }
-
-      // A role mailbox is not a member record, even if a row happens to carry
-      // its address. Its membership is locked Active and nothing in the
-      // roster speaks for it.
-      if (isServiceAccount(user)) {
-        return;
-      }
-
-      const nextStatus = getValidMemberStatus(member.status);
-      const existingSync = syncByUserId.get(userDoc.id);
-
-      if (
-        existingSync
-        && getMembershipStatusPriority(existingSync.value.membershipStatus)
-          > getMembershipStatusPriority(nextStatus)
-      ) {
-        return;
-      }
-
-      const demotion = getMembershipDemotion(user, nextStatus);
-
-      syncByUserId.set(userDoc.id, {
-        directorySource: {
-          ...user,
-          membershipMatchedBy: matchedBy,
-          membershipMemberId: member.memberId || member.id || '',
-          membershipStatus: nextStatus,
-          ...demotion
-        },
-        ref: doc(db, 'users', userDoc.id),
-        type: 'set',
-        value: {
-          membershipMatchedBy: matchedBy,
-          membershipMemberId: member.memberId || member.id || '',
-          membershipStatus: nextStatus,
-          membershipUpdatedDate: serverTimestamp(),
-          ...demotion
-        }
-      });
-    });
-  });
-
-  return [...syncByUserId.values()];
-}
-
 function getValidMemberStatus(status) {
   if (status === 'Inactive' || status === 'Archived') {
     return status;
@@ -1861,18 +1697,6 @@ function getValidProfileMembershipStatus(status) {
   }
 
   return 'Unknown';
-}
-
-function getMembershipStatusPriority(status) {
-  if (status === 'Active') {
-    return 3;
-  }
-
-  if (status === 'Archived') {
-    return 2;
-  }
-
-  return 1;
 }
 
 function makeProfileDocumentId(profile) {

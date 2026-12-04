@@ -186,3 +186,26 @@ describe('isArchivedProfileRecord', () => {
     expect(isArchivedProfileRecord({})).toBe(false);
   });
 });
+
+
+describe('a CSV row for an archived profile', () => {
+  it('reactivates it, because the roster saying "member" is the admin saying so', () => {
+    // The case that drove it: a member renews by check, the admin updates the
+    // roster file and runs the Annual Refresh. Skipping the row left them
+    // archived and not a member, with only a line of import output to say so.
+    // This mirrors what paying by card does - see
+    // api/_lib/membership-activation.js.
+    const source = readFileSync(
+      path.resolve(process.cwd(), 'src/services/configurationService.js'),
+      'utf8'
+    );
+
+    expect(source).toMatch(/const reactivation = existingByEmail && isArchivedProfileRecord\(existingByEmail\)/);
+    expect(source).toMatch(/archivedBy: deleteField\(\)/);
+    expect(source).toMatch(/reactivatedArchivedNames\.push\(/);
+    // Named, not counted: the roster file is hand-maintained, so a stale row
+    // would bring somebody back who has left.
+    expect(source).toMatch(/reactivatedArchivedNames,/);
+    expect(/skippedArchivedCount/.test(source)).toBe(false);
+  });
+});

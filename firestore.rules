@@ -871,37 +871,6 @@ service cloud.firestore {
         && request.resource.data.updatedDate is timestamp;
     }
 
-    function validMember() {
-      return request.resource.data.keys().hasOnly([
-          'email',
-          'firstName',
-          'lastName',
-          'memberId',
-          'name',
-          'normalizedEmail',
-          'normalizedPhone',
-          'notes',
-          'phone',
-          'status',
-          'archivedBy',
-          'archivedDate',
-          'updatedDate'
-        ])
-        && (!('archivedBy' in request.resource.data) || request.resource.data.archivedBy is string)
-        && (!('archivedDate' in request.resource.data) || request.resource.data.archivedDate is timestamp)
-        && request.resource.data.email is string
-        && request.resource.data.firstName is string
-        && request.resource.data.lastName is string
-        && request.resource.data.memberId is string
-        && request.resource.data.name is string
-        && request.resource.data.normalizedEmail is string
-        && request.resource.data.normalizedPhone is string
-        && request.resource.data.notes is string
-        && request.resource.data.phone is string
-        && validStatus(request.resource.data.status, ['Active', 'Inactive', 'Archived'])
-        && request.resource.data.updatedDate is timestamp;
-    }
-
     function validBusinessTypeDefault() {
       return request.resource.data.keys().hasOnly([
           'businessTypeId',
@@ -1193,12 +1162,6 @@ service cloud.firestore {
           || settingId == 'registrationSheets'
             && validRegistrationSheetSettings()
         );
-      allow delete: if isSuperUser();
-    }
-
-    match /members/{memberId} {
-      allow read: if isSuperUser();
-      allow create, update: if isSuperUser() && validMember();
       allow delete: if isSuperUser();
     }
 

@@ -3,11 +3,10 @@ import { isServiceAccount } from '../../shared/profileTags.js';
 // Whether the guild already holds a record for somebody who is about to be
 // given a brand-new profile by a membership signup.
 //
-// Matching is the same pair of tests the Membership Sync uses
-// (getMembershipSyncWrites in src/services/configurationService.js): a
-// lowercased email, else a digits-only phone. Those are the two things this
-// guild has always matched members on, and agreeing with that is worth more
-// than inventing a cleverer rule here.
+// Matched on the phone, which is the one identifier left: this only runs when
+// no profile carries the email, and the `members` roster that used to be the
+// other place to look was deleted on 2026-12-03 - it had no reader, no
+// reachable writer and no rows. A profile IS the member record now.
 //
 // The answer is NEVER a refusal, and this is the important part. A shared
 // phone number is both a real match and a real pair of members - a household
@@ -18,18 +17,10 @@ import { isServiceAccount } from '../../shared/profileTags.js';
 // where the membership coordinator reads it in User Controls, and the signup
 // goes through.
 //
-// Email is matched only against the roster, never against profiles: the caller
-// only creates a profile when no profile carries this email, so a profile
-// matching on email cannot exist by the time this runs.
-
 // Enough to tell the coordinator there is something to look at. A phone shared
 // by half the guild is a data problem, not a list worth printing in full.
 const MATCH_LIMIT = 5;
 const NOTE_MAX_LENGTH = 500;
-
-export function normalizeMatchEmail(value) {
-  return String(value ?? '').trim().toLowerCase();
-}
 
 export function normalizeMatchPhone(value) {
   return String(value ?? '').replace(/\D/g, '');
@@ -61,12 +52,10 @@ export function buildPhoneQueryValues(values = []) {
   return [...queries];
 }
 
-export async function findPossibleMemberRecords(db, { email, phoneValues = [] } = {}) {
+export async function findPossibleMemberRecords(db, { phoneValues = [] } = {}) {
   const matches = [];
   const seenProfileIds = new Set();
-  const normalizedEmail = normalizeMatchEmail(email);
   const phoneQueries = buildPhoneQueryValues(phoneValues);
-  const digits = normalizeMatchPhone(phoneValues.find((value) => normalizeMatchPhone(value).length === 10));
 
   for (const phone of phoneQueries) {
     // Sequential rather than parallel: the usual answer is that the first
@@ -81,8 +70,7 @@ export async function findPossibleMemberRecords(db, { email, phoneValues = [] } 
     snapshot.docs.forEach((docSnapshot) => {
       const data = docSnapshot.data() || {};
 
-      // A role mailbox is not a person, so it is not a duplicate of one. Same
-      // exclusion the Membership Sync makes.
+      // A role mailbox is not a person, so it is not a duplicate of one.
       if (seenProfileIds.has(docSnapshot.id) || isServiceAccount(data)) {
         return;
       }
@@ -91,36 +79,6 @@ export async function findPossibleMemberRecords(db, { email, phoneValues = [] } 
       matches.push({
         email: String(data.email || ''),
         id: docSnapshot.id,
-        kind: 'profile',
-        matchedOn: 'phone',
-        name: String(data.name || '').trim()
-      });
-    });
-  }
-
-  // The CSV-imported membership roster. Empty in production as this is
-  // written, but the import that fills it is still there, and a roster row is
-  // the strongest signal available - it IS the guild's own membership list.
-  const rosterQueries = [
-    normalizedEmail ? { field: 'normalizedEmail', matchedOn: 'email', value: normalizedEmail } : null,
-    digits.length === 10 ? { field: 'normalizedPhone', matchedOn: 'phone', value: digits } : null
-  ].filter(Boolean);
-
-  for (const query of rosterQueries) {
-    const snapshot = await db
-      .collection('members')
-      .where(query.field, '==', query.value)
-      .limit(MATCH_LIMIT)
-      .get();
-
-    snapshot.docs.forEach((docSnapshot) => {
-      const data = docSnapshot.data() || {};
-
-      matches.push({
-        email: String(data.email || ''),
-        id: docSnapshot.id,
-        kind: 'roster',
-        matchedOn: query.matchedOn,
         name: String(data.name || '').trim()
       });
     });
@@ -141,7 +99,7 @@ export function describePossibleMemberRecords(matches = []) {
     .map((match) => {
       const who = [match.name, match.email].filter(Boolean).join(' ') || match.id;
 
-      return `${who} (${match.kind === 'roster' ? 'member roster' : 'existing profile'}, same ${match.matchedOn})`;
+      return `${who} (an existing profile with the same phone number)`;
     })
     .join('; ');
 
