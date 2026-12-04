@@ -23,6 +23,7 @@ import {
 import {
   DEFAULT_MEMBERSHIP_FEE_SCHEDULE,
   getMembershipYear,
+  getPaidMembershipYear,
   toGuildTimestampMillis,
   toMembershipDuesSettings
 } from '../../shared/membershipDues.js';
@@ -1155,6 +1156,13 @@ export function buildImportedExistingProfile(existingProfile, importedProfile, m
     membershipPaymentStatus: membershipStatus === 'Active'
       ? 'Imported'
       : existingProfile.membershipPaymentStatus || 'Pending',
+    // Which membership year the import says these dues cover. Same rule as a
+    // payment taken at the counter: from 1 October, dues are for the
+    // following year. A row that is not Active pays for nothing, so whatever
+    // the profile already said stands.
+    ...(membershipStatus === 'Active'
+      ? { membershipYearPaid: getPaidMembershipYear(Date.now()) }
+      : preserveOne('membershipYearPaid', existingProfile)),
     membershipPaymentUpdatedDate: membershipStatus === 'Active'
       ? serverTimestamp()
       : existingProfile.membershipPaymentUpdatedDate || serverTimestamp(),
@@ -1198,6 +1206,9 @@ export function buildImportedNewProfile(importedProfile, termsVersion) {
       ? 'Membership marked paid from CSV import. Amount and method were not included in the CSV.'
       : '',
     membershipPaymentStatus: membershipStatus === 'Active' ? 'Imported' : 'Pending',
+    ...(membershipStatus === 'Active'
+      ? { membershipYearPaid: getPaidMembershipYear(Date.now()) }
+      : {}),
     membershipPaymentUpdatedDate: serverTimestamp(),
     membershipReviewNote: buildCsvReviewNote('', issues),
     membershipStatus,
@@ -1541,6 +1552,9 @@ export function buildInactivatedMembershipProfile(profile) {
 //                                 review has, erased by an unrelated status
 //                                 change.
 //
+// A sixth joined them on 2026-12-04: membershipYearPaid, which says which
+// membership year the dues last covered.
+//
 // Preserve-if-present, the same shape as preserveTermsAcceptance below:
 // Firestore refuses undefined, and a field that was never set should stay
 // unset rather than be written as an empty one.
@@ -1549,8 +1563,20 @@ export const PRESERVED_PROFILE_FIELDS = [
   'archivedDate',
   'membershipReviewNote',
   'membershipReviewedBy',
-  'membershipReviewedDate'
+  'membershipReviewedDate',
+  // The membership year the dues last paid for. Only the writers that record
+  // a payment set it; everything else carries it, or a name change would
+  // wipe the one field that says which year somebody is paid up for.
+  'membershipYearPaid'
 ];
+
+// One field, carried only if the profile has it. Firestore refuses undefined,
+// so an absent field has to be an absent KEY rather than an undefined value.
+function preserveOne(field, profile = {}) {
+  const value = profile[field];
+
+  return value === undefined || value === null ? {} : { [field]: value };
+}
 
 export function preserveArchiveAndReview(profile = {}) {
   const preserved = {};

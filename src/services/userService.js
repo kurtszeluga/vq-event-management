@@ -16,6 +16,7 @@ import { db } from '../lib/firebase.js';
 import { applyMemberDirectorySync, syncMemberDirectoryProfile } from './memberDirectoryProfile.js';
 import { DEFAULT_USER_PERMISSIONS } from '../data/userRoles.js';
 import { isServiceAccount } from '../../shared/profileTags.js';
+import { getMembershipYear } from '../../shared/membershipDues.js';
 
 const usersCollection = () => collection(db, 'users');
 const auditLogsCollection = () => collection(db, 'auditLogs');
@@ -151,7 +152,23 @@ export async function archiveUserProfile(userId, actorProfile) {
   const after = {
     archivedBy,
     archivedDate: serverTimestamp(),
-    status: 'Inactive',
+    // The membership ends with the record. Archiving says this person is no
+    // longer part of the guild - they died, they left, they asked to be
+    // removed - and leaving the membership Active meant the profile read as
+    // archived on one screen and as a paid-up member on another. The confirm
+    // dialog says so before the admin presses it.
+    //
+    // NOTE: this makes archiving a write that touches a membership field, so
+    // the admin doing it needs manageMembershipStatus as well as addUsers -
+    // see membershipStatusEditable() in firestore.rules. Nobody in production
+    // has one without the other.
+    membershipStatus: 'Archived',
+    membershipUpdatedDate: serverTimestamp(),
+    // 'Archived', not 'Inactive'. Archiving used to write Inactive and rely on
+    // the two stamps to mean archived, which left a plain Inactive profile as
+    // a third state nobody could explain - and meant a status test alone
+    // could not tell an archived account from a deactivated one.
+    status: 'Archived',
     updatedDate: serverTimestamp(),
     // An archived account keeps no admin authority, whatever it had. Demoting
     // is also what makes the write legal at all: the closing clause of
@@ -176,7 +193,8 @@ export async function archiveUserProfile(userId, actorProfile) {
   batch.update(userRef, after);
   applyMemberDirectorySync(batch, userId, {
     ...before,
-    status: 'Inactive'
+    membershipStatus: 'Archived',
+    status: 'Archived'
   });
   addAuditLog(batch, {
     actorProfile,
@@ -196,9 +214,17 @@ export async function reactivateUserProfile(userId, actorProfile) {
   const userSnap = await getDoc(userRef);
   const before = userSnap.exists() ? userSnap.data() : {};
   const batch = writeBatch(db);
+  // The record comes back; the membership only comes back if it was paid for.
+  // Bringing somebody out of the archive says "this person is with us again",
+  // not "their dues are settled" - so unless they are paid up for the current
+  // membership year, the membership reads Inactive and paying is what makes
+  // them Active again (activatePaidMembership).
+  const paidForThisYear = Number(before.membershipYearPaid) === getMembershipYear(Date.now());
   const after = {
     archivedBy: deleteField(),
     archivedDate: deleteField(),
+    membershipStatus: paidForThisYear ? 'Active' : 'Inactive',
+    membershipUpdatedDate: serverTimestamp(),
     status: 'Active',
     updatedDate: serverTimestamp()
   };

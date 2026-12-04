@@ -2,7 +2,16 @@ import { MEMBERSHIP_STATUSES } from '../../shared/membershipState.js';
 
 export const USER_ROLES = ['Super User', 'Admin', 'General User'];
 
-export const USER_STATUSES = ['Active', 'Inactive'];
+// A profile is live or it is archived. 'Inactive' came off the list on
+// 2026-12-04: archiving writes status 'Archived' plus the two stamps, so a
+// plain Inactive profile could only come from an admin picking it by hand,
+// and it did almost exactly what archived does (no admin role, out of the
+// directory, a reactivation required to register) minus being hidden from the
+// list and minus the Annual Refresh exemption. Nobody could say what it
+// meant. Existing Inactive profiles still read and save - the rules and
+// getDisplayProfileStatus still accept the value - they just cannot be
+// chosen afresh.
+export const USER_STATUSES = ['Active', 'Archived'];
 
 // The five membership statuses live in shared/membershipState.js, where the
 // Vercel functions can reach them too - api/ cannot import from src/. Kept

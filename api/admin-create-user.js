@@ -9,6 +9,7 @@ import {
   MEMBERSHIP_STATUSES,
   canActivateMembershipOnPayment
 } from '../shared/membershipState.js';
+import { getPaidMembershipYear } from '../shared/membershipDues.js';
 
 let firebaseProjectId = '';
 
@@ -140,6 +141,13 @@ export default async function handler(request, response) {
       membershipPaymentUpdatedDate: membershipPayment
         ? now
         : before.membershipPaymentUpdatedDate || now,
+      // The membership year these dues cover, written only when a payment is
+      // actually recorded as Paid - the same field the signup's own dues
+      // write, so "paid up for 2027" has one meaning however the money
+      // arrived. Carried through untouched otherwise.
+      membershipYearPaid: membershipPayment?.status === 'Paid'
+        ? getPaidMembershipYear(Date.now())
+        : before.membershipYearPaid,
       membershipReviewNote: existingProfile.exists ? before.membershipReviewNote || '' : '',
       membershipReviewedBy: existingProfile.exists ? before.membershipReviewedBy || '' : '',
       membershipReviewedDate: existingProfile.exists ? before.membershipReviewedDate || undefined : undefined,

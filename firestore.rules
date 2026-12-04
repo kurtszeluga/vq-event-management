@@ -338,6 +338,7 @@ service cloud.firestore {
           'membershipReviewedDate',
           'membershipStatus',
           'membershipUpdatedDate',
+          'membershipYearPaid',
           'phone',
           'permissions',
           'profileTags',
@@ -396,6 +397,10 @@ service cloud.firestore {
           || request.resource.data.membershipReviewedDate is timestamp)
         && (!('membershipStatus' in request.resource.data)
           || validStatus(request.resource.data.membershipStatus, ['Pending', 'Active', 'Inactive', 'Archived', 'Unknown']))
+        // The membership year the dues last paid for. A number, so a roster
+        // for a given year is a comparison rather than string parsing.
+        && (!('membershipYearPaid' in request.resource.data)
+          || request.resource.data.membershipYearPaid is int)
         && (!('membershipUpdatedDate' in request.resource.data)
           || request.resource.data.membershipUpdatedDate is timestamp)
         && request.resource.data.phone is string
@@ -546,6 +551,7 @@ service cloud.firestore {
           'membershipReviewedDate',
           'membershipStatus',
           'membershipUpdatedDate',
+          'membershipYearPaid',
           'phone',
           'permissions',
           'profileTags',
@@ -636,6 +642,7 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
         'membershipMatchedBy',
         'membershipMemberId',
+        'membershipYearPaid',
         'membershipPaymentAmount',
         'membershipPaymentMethod',
         'membershipPaymentNote',

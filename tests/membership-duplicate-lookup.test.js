@@ -147,3 +147,31 @@ test('that status does not block the form, the way a refusal does', async () => 
     lookupComplete: true
   }));
 });
+
+
+// A lapsed member used to be told to contact an administrator, which is a dead
+// end: renewing is self-service and the dues signup is live. The lookup finds
+// the signup, since membership is listed nowhere and the page cannot.
+test('a refused lookup carries the membership signup to renew at', () => {
+  const response = buildPublicLookupResponse(context({
+    allowNonMemberRegistration: false,
+    event: WORKSHOP,
+    membershipSignupEventId: 'membership-2027',
+    profile: null,
+    requireMembershipCheck: true
+  }));
+
+  assert.equal(response.status, 'membership-not-found');
+  assert.equal(response.membershipSignupEventId, 'membership-2027');
+});
+
+test('and an empty one when there is no signup to offer', () => {
+  const response = buildPublicLookupResponse(context({
+    allowNonMemberRegistration: false,
+    event: WORKSHOP,
+    profile: null,
+    requireMembershipCheck: true
+  }));
+
+  assert.equal(response.membershipSignupEventId, '');
+});

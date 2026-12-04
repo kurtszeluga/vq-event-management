@@ -12,6 +12,9 @@ vi.mock('../../src/lib/firebase.js', () => ({ auth: {}, db: {} }));
 
 vi.mock('firebase/firestore', () => ({
   collection: (...args) => ({ __collection: args }),
+  // reactivateUserProfile rebuilds the member directory entry, which deletes
+  // or writes one document outside the batch.
+  deleteDoc: vi.fn(),
   deleteField: () => '__deleteField',
   doc: (...args) => ({ __doc: args }),
   getDoc: async () => ({ data: () => h.profile, exists: () => true }),
@@ -59,7 +62,7 @@ describe('archiving a profile', () => {
 
     expect(payload.role).toBe('General User');
     expect([...new Set(Object.values(payload.permissions))]).toEqual([false]);
-    expect(payload.status).toBe('Inactive');
+    expect(payload.status).toBe('Archived');
     expect(payload.archivedBy).toBe('Guild Owner');
   });
 
@@ -84,7 +87,7 @@ describe('archiving a profile', () => {
 
     expect(archivedPayload().role).toBeUndefined();
     expect(archivedPayload().permissions).toBeUndefined();
-    expect(archivedPayload().status).toBe('Inactive');
+    expect(archivedPayload().status).toBe('Archived');
   });
 
   it('refuses a service account before any of that', async () => {
@@ -107,5 +110,75 @@ describe('the member profiles list', () => {
     const [args] = h.queryArgs;
 
     expect(args.some((argument) => argument?.__orderBy)).toBe(false);
+  });
+});
+
+
+describe('archiving ends the membership with the record', () => {
+  it('marks the membership Archived in the same write', () => {
+    // Archiving says this person is no longer part of the guild. Leaving the
+    // membership Active is what made a profile read as archived on one screen
+    // and as a paid-up member on another.
+    h.profile = { email: 'member@example.com', name: 'Grace Hopper', role: 'General User' };
+
+    return archiveUserProfile('user-1', { name: 'Guild Owner' }).then(() => {
+      expect(archivedPayload().membershipStatus).toBe('Archived');
+      expect(archivedPayload().membershipUpdatedDate).toBeTruthy();
+    });
+  });
+});
+
+describe('reactivating a profile', () => {
+  function reactivatedPayload() {
+    return h.batch.update.mock.calls[0][1];
+  }
+
+  it('brings the record back but not the membership', async () => {
+    // The record coming back says "this person is with us again", not "their
+    // dues are settled". Paying is what makes them Active.
+    h.profile = { membershipStatus: 'Archived', name: 'Grace Hopper', role: 'General User' };
+
+    const { reactivateUserProfile } = await import('../../src/services/userService.js');
+
+    await reactivateUserProfile('user-1', { name: 'Guild Owner' });
+
+    expect(reactivatedPayload().status).toBe('Active');
+    expect(reactivatedPayload().membershipStatus).toBe('Inactive');
+    expect(reactivatedPayload().archivedBy).toBe('__deleteField');
+    expect(reactivatedPayload().archivedDate).toBe('__deleteField');
+  });
+
+  it('restores the membership when the dues for this year are already paid', async () => {
+    const { getMembershipYear } = await import('../../shared/membershipDues.js');
+
+    h.profile = {
+      membershipStatus: 'Archived',
+      membershipYearPaid: getMembershipYear(Date.now()),
+      name: 'Grace Hopper',
+      role: 'General User'
+    };
+
+    const { reactivateUserProfile } = await import('../../src/services/userService.js');
+
+    await reactivateUserProfile('user-1', { name: 'Guild Owner' });
+
+    expect(reactivatedPayload().membershipStatus).toBe('Active');
+  });
+
+  it('does not count last year\'s dues as this year\'s', async () => {
+    const { getMembershipYear } = await import('../../shared/membershipDues.js');
+
+    h.profile = {
+      membershipStatus: 'Archived',
+      membershipYearPaid: getMembershipYear(Date.now()) - 1,
+      name: 'Grace Hopper',
+      role: 'General User'
+    };
+
+    const { reactivateUserProfile } = await import('../../src/services/userService.js');
+
+    await reactivateUserProfile('user-1', { name: 'Guild Owner' });
+
+    expect(reactivatedPayload().membershipStatus).toBe('Inactive');
   });
 });

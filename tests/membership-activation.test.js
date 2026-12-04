@@ -15,6 +15,7 @@ import {
 // and cash taken at signup.
 
 const PAID_MEMBERSHIP = {
+  eventId: 'event-1',
   eventType: 'Membership',
   paymentStatus: 'Paid',
   userId: 'user-1'
@@ -22,7 +23,7 @@ const PAID_MEMBERSHIP = {
 
 // Records every write so the directory half can be checked too: activating a
 // membership is what puts a member in the directory, and nothing else would.
-function activationDb({ profile = {}, registration = PAID_MEMBERSHIP } = {}) {
+function activationDb({ event = { membershipYear: 2027 }, profile = {}, registration = PAID_MEMBERSHIP } = {}) {
   const writes = [];
   const ref = (path) => ({ path });
   const snapshot = (data, id) => ({
@@ -33,7 +34,10 @@ function activationDb({ profile = {}, registration = PAID_MEMBERSHIP } = {}) {
   const db = {
     collection: (name) => ({
       doc: (id = 'generated') => ({
-        get: async () => snapshot(name === 'registrations' ? registration : profile, id),
+        get: async () => snapshot(
+          name === 'registrations' ? registration : name === 'events' ? event : profile,
+          id
+        ),
         ...ref(`${name}/${id}`)
       })
     }),
@@ -281,4 +285,37 @@ test('every path that can mark a membership paid activates it', () => {
     assert.match(source, /activatePaidMembership/, `${file} must import the activation`);
     assert.match(source, call, `${file} must call it with the registration it just wrote`);
   });
+});
+
+
+test('the dues record which membership year they bought', async () => {
+  // So a roster for a given year is a comparison, and the registration gate
+  // can ask "paid for this year" instead of trusting that somebody ran the
+  // Annual Refresh. The event is the year - the guild runs one per year.
+  const { db, writes } = activationDb({
+    event: { membershipYear: 2027 },
+    profile: { membershipStatus: 'Unknown', status: 'Active' }
+  });
+
+  await activatePaidMembership(db, 'reg-1');
+
+  const profileWrite = writes.find((write) => write.path === 'users/user-1');
+
+  assert.equal(profileWrite.value.membershipYearPaid, 2027);
+});
+
+test('an event with no year of its own falls back to what today would buy', async () => {
+  // A membership event saved before the field existed. From 1 October the
+  // dues buy the following year, which is the rule the fee schedule implies.
+  const { db, writes } = activationDb({
+    event: {},
+    profile: { membershipStatus: 'Unknown', status: 'Active' }
+  });
+
+  await activatePaidMembership(db, 'reg-1');
+
+  const { getPaidMembershipYear } = await import('../shared/membershipDues.js');
+  const profileWrite = writes.find((write) => write.path === 'users/user-1');
+
+  assert.equal(profileWrite.value.membershipYearPaid, getPaidMembershipYear(Date.now()));
 });

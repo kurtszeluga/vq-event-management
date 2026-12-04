@@ -1592,7 +1592,22 @@ function LookupResult({
   if (['profile-membership-blocked', 'membership-blocked'].includes(lookup.status)) {
     return (
       <div className="form-error">
-        Your membership status is not currently active. Please contact an administrator for assistance.
+        Your Guild membership is not currently active.
+        {lookup.membershipSignupEventId ? (
+          <>
+            {' '}
+            {/* The way out, rather than a dead end. Renewing is self-service
+                and the dues signup is live, so sending a lapsed member to
+                "contact an administrator" asks a person to do what the member
+                can do themselves in two minutes. */}
+            <Link to={`/events/${lookup.membershipSignupEventId}/register`}>
+              Renew your membership
+            </Link>
+            {' to register for this event.'}
+          </>
+        ) : (
+          ' Please contact an administrator for assistance.'
+        )}
       </div>
     );
   }

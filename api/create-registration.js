@@ -1733,7 +1733,10 @@ export function validateRegistrationEligibility(
   }
 
   if (!event.allowNonMemberRegistration && requireMembershipCheck && membershipStatus !== 'Active') {
-    throw httpError(403, 'Your membership status is not currently active. Please contact an administrator for assistance.');
+    // The page offers a renewal link alongside this (LookupResult in
+    // RegisterPage.jsx reads membershipSignupEventId from the lookup), so the
+    // message names renewing rather than sending them to find a person.
+    throw httpError(403, 'Your Guild membership is not currently active. Renew your membership to register for this event.');
   }
 }
 

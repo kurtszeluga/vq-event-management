@@ -11,6 +11,7 @@ import {
   adminRoleIsAllowed,
   canActivateMembershipOnPayment
 } from '../shared/membershipState.js';
+import { getPaidMembershipYear } from '../shared/membershipDues.js';
 import {
   EMAIL_CODE_EXPIRATION_MS,
   EMAIL_CODE_MAX_ATTEMPTS,
@@ -203,6 +204,13 @@ export default async function handler(request, response) {
       membershipPaymentUpdatedDate: membershipPayment
         ? now
         : before.membershipPaymentUpdatedDate || undefined,
+      // The membership year these dues cover, written only when a payment is
+      // actually recorded as Paid - the same field the signup's own dues
+      // write, so "paid up for 2027" has one meaning however the money
+      // arrived. Carried through untouched otherwise.
+      membershipYearPaid: membershipPayment?.status === 'Paid'
+        ? getPaidMembershipYear(Date.now())
+        : before.membershipYearPaid,
       membershipReviewNote: payload.membershipReviewNote,
       membershipReviewedBy: membershipReviewChanged
         ? reviewerName

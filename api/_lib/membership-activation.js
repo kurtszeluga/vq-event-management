@@ -1,5 +1,5 @@
 import { FieldValue } from 'firebase-admin/firestore';
-import { isMembershipEvent } from '../../shared/membershipDues.js';
+import { getPaidMembershipYear, isMembershipEvent } from '../../shared/membershipDues.js';
 import {
   ACTIVATABLE_MEMBERSHIP_STATUSES,
   canActivateMembershipOnPayment,
@@ -51,6 +51,25 @@ export function isPaidMembershipRegistration(registration) {
 // Never throws. A membership that fails to activate is visible and fixable in
 // User Controls; a failure thrown here would unwind a payment that has already
 // been taken, which is not a trade worth making.
+// The membership year a paid registration bought. Reads the event because the
+// event IS the year ("2027 Annual Guild Membership"); an older membership
+// event saved before that field existed falls back to the rule the dues
+// schedule implies.
+async function resolvePaidYear(db, registration) {
+  const eventId = String(registration?.eventId || '').trim();
+
+  if (eventId) {
+    const eventSnap = await db.collection('events').doc(eventId).get();
+    const membershipYear = Number(eventSnap.exists ? eventSnap.data().membershipYear : 0);
+
+    if (Number.isInteger(membershipYear) && membershipYear > 0) {
+      return membershipYear;
+    }
+  }
+
+  return getPaidMembershipYear(Date.now());
+}
+
 export async function activatePaidMembership(db, registrationId) {
   if (!registrationId) {
     return { activated: false, reason: 'No registration was given.' };
@@ -96,6 +115,14 @@ export async function activatePaidMembership(db, registrationId) {
       const activation = {
         membershipStatus: 'Active',
         membershipUpdatedDate: now,
+        // WHICH year these dues bought, so a roster for a given year is a
+        // comparison and the registration gate can ask "paid for this year"
+        // rather than trusting that somebody ran the Annual Refresh in
+        // January. The membership event's own year first - the guild runs one
+        // event per year, so the event is what says which one was sold - and
+        // otherwise the year today's dues would buy, which is the following
+        // one from 1 October.
+        membershipYearPaid: await resolvePaidYear(db, registration),
         updatedDate: now
       };
       // Normally the registration flow has already lifted the archive - it

@@ -1266,13 +1266,7 @@ function UserControlPanel({
         busy={savingUserId === pendingArchiveUser?.id}
         cancelLabel={pendingArchiveUser && isArchivedProfile(pendingArchiveUser) ? 'Keep Archived' : 'Keep Active'}
         confirmLabel={pendingArchiveUser && isArchivedProfile(pendingArchiveUser) ? 'Reactivate Profile' : 'Archive Profile'}
-        description={
-          pendingArchiveUser
-            ? isArchivedProfile(pendingArchiveUser)
-              ? `Reactivate "${pendingArchiveUser.name || pendingArchiveUser.email || 'this profile'}"?`
-              : `Archive "${pendingArchiveUser.name || pendingArchiveUser.email || 'this profile'}"?`
-            : ''
-        }
+        description={describeArchiveToggle(pendingArchiveUser)}
         open={Boolean(pendingArchiveUser)}
         title={pendingArchiveUser && isArchivedProfile(pendingArchiveUser) ? 'Reactivate Profile' : 'Archive Profile'}
         tone="danger"
@@ -1895,6 +1889,32 @@ function ProfileTagPanel({ canManageAdminUsers = false, profileTags, onChange })
 
 function canEditUser(user, canManageAdminUsers) {
   return canManageAdminUsers || user.role === 'General User';
+}
+
+// What the admin is agreeing to. Archiving ends the membership as well as the
+// record, and reactivating does NOT bring the membership back unless the dues
+// for this year are already paid - neither of which an admin can be expected
+// to infer from "Archive this profile?".
+function describeArchiveToggle(user) {
+  if (!user) {
+    return '';
+  }
+
+  const who = user.name || user.email || 'this profile';
+
+  if (isArchivedProfile(user)) {
+    return `Reactivate "${who}"? The profile becomes active again. Their Guild`
+      + ' membership stays inactive until the dues for this year are paid.';
+  }
+
+  const membership = getDisplayMembershipStatus(user);
+  const membershipNote = membership === 'Active'
+    ? ' Their Guild membership is Active and will be marked Archived as well.'
+    : ' Their Guild membership will be marked Archived.';
+
+  return `Archive "${who}"?${membershipNote} An archived profile keeps no admin`
+    + ' authority, is left out of the member directory, and is skipped by the'
+    + ' Annual Refresh.';
 }
 
 function canArchiveUser(user, canManageAdminUsers, currentUserProfile) {

@@ -585,6 +585,39 @@ function canSetUpPassword(account) {
   return account.reason !== 'no-profile-email' && !account.hasPassword;
 }
 
+// The membership signup to send a lapsed member to, instead of telling them to
+// find an administrator. Membership is sold as one event per year, reached by a
+// direct link and listed nowhere, so the page cannot find it on its own.
+//
+// The newest year wins when more than one is published - in the autumn both
+// this year's and next year's exist, and next year's is the one on sale. A
+// closed window is still offered: "renew" with a link that says registration
+// has closed is more use than silence.
+//
+// Never throws: a refusal must still be a refusal if this lookup fails.
+async function findMembershipSignupEventId(db) {
+  try {
+    const snapshot = await db
+      .collection('events')
+      .where('eventType', '==', 'Membership')
+      .where('status', '==', 'Published')
+      .get();
+    // Published is the whole test. A membership event is listed nowhere and
+    // reached by its link, so there is no visibility window to respect here
+    // beyond that - and if the newest year's link is not open yet, its own
+    // page says so better than silence does.
+    const events = snapshot.docs
+      .map((docSnapshot) => ({ id: docSnapshot.id, ...docSnapshot.data() }))
+      .sort((first, second) => Number(second.membershipYear || 0) - Number(first.membershipYear || 0));
+
+    return events[0]?.id || '';
+  } catch (error) {
+    console.error('Could not find the membership signup event', error);
+
+    return '';
+  }
+}
+
 async function loadLookupContext(db, email, eventId) {
   const event = await findEventById(db, eventId);
 
@@ -603,11 +636,20 @@ async function loadLookupContext(db, email, eventId) {
   const membershipStatus = getMembershipStatus(profile);
   const profileStatus = getProfileStatus(profile);
   const requireMembershipCheck = await getRequireMembershipCheck(db);
+  // Only looked up when it could be offered - a lapsed or missing membership
+  // on an event that requires one. Every other lookup pays nothing for it.
+  const membershipSignupEventId = requireMembershipCheck
+    && !allowNonMemberRegistration
+    && membershipStatus !== 'Active'
+    && !isMembershipEvent(event)
+    ? await findMembershipSignupEventId(db)
+    : '';
 
   return {
     allowNonMemberRegistration,
     event,
     hasExistingRegistration,
+    membershipSignupEventId,
     membershipStatus,
     profile,
     profileStatus,
@@ -624,6 +666,7 @@ export function buildPublicLookupResponse(context) {
   if (!context.profile && !context.allowNonMemberRegistration && context.requireMembershipCheck) {
     return {
       allowNonMemberRegistration: false,
+      membershipSignupEventId: context.membershipSignupEventId || '',
       profileExists: false,
       status: 'membership-not-found',
       verificationRequired: false
@@ -669,6 +712,7 @@ function buildVerifiedLookupResponse(context) {
     allowNonMemberRegistration: context.allowNonMemberRegistration,
     hasExistingRegistration: context.hasExistingRegistration,
     membership: context.profile ? serializeMembership(context.profile) : null,
+    membershipSignupEventId: context.membershipSignupEventId || '',
     membershipStatus: context.membershipStatus,
     profile: context.profile
       ? serializeProfile(context.profile, context.profileStatus, context.membershipStatus)

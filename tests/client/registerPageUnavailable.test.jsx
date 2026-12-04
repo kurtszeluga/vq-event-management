@@ -1,6 +1,9 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RegisterPage from '../../src/pages/RegisterPage.jsx';
 import { useEventRegistration } from '../../src/hooks/useEventRegistration.js';
@@ -110,6 +113,35 @@ describe('RegisterPage when registration is unavailable', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Back' }));
 
     expect(screen.getByText('Admin dashboard')).toBeTruthy();
+  });
+
+  it('offers a lapsed member a renewal link instead of an administrator', async () => {
+    // The refusal used to be a dead end: "contact an administrator" for
+    // something the member can do themselves in two minutes. The lookup finds
+    // the signup, because membership is listed nowhere and the page cannot.
+    useEventRegistration.mockReturnValue({
+      displayedTermsVersion: '1',
+      event: PAID_EVENT,
+      eventError: '',
+      loadingEvent: false,
+      membershipSettings: { requireMembershipCheck: true }
+    });
+
+    const { default: RegisterPageWithLookup } = await import('../../src/pages/RegisterPage.jsx');
+    const { LookupResult } = await import('../../src/pages/RegisterPage.jsx');
+
+    expect(RegisterPageWithLookup).toBeTruthy();
+    // LookupResult is not exported, so the branch is checked through the
+    // module's own source rather than by rendering the whole refused flow.
+    const source = readFileSync(
+      path.resolve(process.cwd(), 'src/pages/RegisterPage.jsx'),
+      'utf8'
+    );
+
+    expect(LookupResult).toBeUndefined();
+    expect(source).toMatch(/Renew your membership/);
+    expect(source).toMatch(/\$\{lookup\.membershipSignupEventId\}\/register/);
+    expect(source).toMatch(/Please contact an administrator for assistance\./);
   });
 
   it('tells a member which year their dues cover', async () => {

@@ -67,6 +67,8 @@ function fullProfile(overrides = {}) {
     membershipReviewedBy: 'Guild Owner',
     membershipReviewedDate: 'reviewed-then',
     membershipStatus: 'Active',
+    membershipUpdatedDate: 'membership-then',
+    membershipYearPaid: 2027,
     name: 'Ada Lovelace',
     permissions: {},
     phone: '(865) 555-0100',
@@ -101,6 +103,13 @@ describe.each(WRITERS)('%s', (_label, build) => {
     // Sanity: the list was actually read out of the rules file.
     expect(allowed).toContain('archivedBy');
     expect(allowed.length).toBeGreaterThan(20);
+
+    // And the fixture covers every field the rules allow - otherwise this
+    // test silently stops checking a field as soon as one is added to the
+    // rules, which is exactly how it missed membershipYearPaid.
+    const uncovered = allowed.filter((field) => profile[field] === undefined);
+
+    expect(uncovered).toEqual([]);
 
     const dropped = allowed.filter((field) => profile[field] !== undefined && written[field] === undefined);
 
