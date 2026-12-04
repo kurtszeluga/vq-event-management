@@ -603,3 +603,31 @@ describe('the duplicate guard is per event, with no year of its own', () => {
     assert.match(createSource, /\['Pending Payment', 'Registered', 'Waitlisted'\]\.includes\(registration\.status\)/);
   });
 });
+
+
+// The wiring, since the registration itself is written inside a transaction no
+// unit test here can drive: a door-paid event must reach the registration as
+// Paid/Cash with the full amount, and must not override an admin who says
+// they took the cash themselves.
+describe('a cash/check event that collects at the door', () => {
+  test('records the registration as paid, and lets the admin note win', () => {
+    const source = readFileSync(new URL('../api/create-registration.js', import.meta.url), 'utf8');
+
+    assert.match(
+      source,
+      /const assumedPayment = adminCollectedPayment\s*\?\s*null\s*:\s*resolveAssumedPaymentAtEvent\(/,
+      'an admin who collected the cash themselves keeps their own note'
+    );
+    assert.match(
+      source,
+      /const paymentStatus = collectedPayment \? 'Paid' : getInitialPaymentStatus/,
+      'an assumed payment lands as Paid'
+    );
+    assert.match(
+      source,
+      /amountPaid: collectedPayment \? amountDue :/,
+      'and for the full amount, so nothing reads as part-paid'
+    );
+    assert.match(source, /paymentMethod: collectedPayment\?\.method \|\| '',/);
+  });
+});

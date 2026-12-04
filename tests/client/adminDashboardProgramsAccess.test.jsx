@@ -245,13 +245,34 @@ describe('the registrations card a Programs admin opens', () => {
 
     render(<AdminDashboardPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Retreats/Other Events' }));
-    await userEvent.click(await screen.findByRole('button', { name: /^Registrations$/i }));
+    // The label is in the nav as well as the event card now, so this says
+    // which one it means.
+    const [registrationsTab] = await screen.findAllByRole('button', { name: /^Registrations$/i });
+
+    await userEvent.click(registrationsTab);
     await waitFor(() => {
       expect(registrationPanelProps).not.toBeNull();
     });
     // null, not the full list: Business Listing, For Sale and Other map to no
     // filter button at all and would be dropped by an explicit list.
+    expect(registrationPanelProps.allowedActivityFilters).toBeNull();
+  });
+
+  it('is unrestricted for a registrar who manages no events at all', async () => {
+    // Their job IS every event's registrations. The old fallback handed them
+    // Programs only - the narrowest answer to "which events are yours?" for
+    // the one person it should be "all" for. Worth fixing now that the nav
+    // link makes this the person who uses it.
+    permissions = { viewRegistrations: true };
+
+    render(<AdminDashboardPage />);
+
+    const [registrationsTab] = await screen.findAllByRole('button', { name: /^Registrations$/i });
+
+    await userEvent.click(registrationsTab);
+    await waitFor(() => {
+      expect(registrationPanelProps).not.toBeNull();
+    });
     expect(registrationPanelProps.allowedActivityFilters).toBeNull();
   });
 });

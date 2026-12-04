@@ -98,7 +98,11 @@ function AdminDashboardPage() {
       filters.push('Challenges');
     }
 
-    return filters.length ? filters : ['Programs'];
+    // Somebody who may see registrations but manages no events at all is a
+    // registrar, and their job is every event's registrations. The old
+    // fallback handed them Programs only - the narrowest answer to "which
+    // events are yours?" for the one person the answer should be "all" for.
+    return filters.length ? filters : null;
   }, [canManageChallenges, canManageEvents, canManagePrograms, isSuperUser]);
   const canAddUsers = hasPermission('addUsers');
   const canRegisterOthers = isSuperUser || hasPermission('registerOthers');
@@ -108,14 +112,6 @@ function AdminDashboardPage() {
   // Single source of truth for the Manage/Edit row: the desktop buttons, the
   // collapsed mobile toggle's label, and the mobile list all read from this.
   const manageModules = [
-    // Registrations moved into the Events/Activities card's action row
-    // (alongside Create New Event/Activity) for an admin who can reach it
-    // that way - this tab stays as the only entry point for one who has
-    // viewRegistrations without manageEvents and would otherwise have no way
-    // in at all. Payment Review has no such tab anymore: the "Needs
-    // Attention" alert chip is now its sole entry point, gated the same way
-    // (canViewRegistrations) regardless of manageEvents.
-    { id: 'registrations', label: 'Registrations', visible: canViewRegistrations && !canManageAnyEvents },
     { id: 'programs', label: 'Programs', visible: canManagePrograms },
     // Workshops sits beside Programs rather than inside Retreats/Other
     // Events: it is the guild's second-busiest calendar and was previously
@@ -126,6 +122,16 @@ function AdminDashboardPage() {
     { id: 'business-listings', label: 'Business Listings', visible: canManageEvents },
     { id: 'for-sale', label: 'For Sale', visible: canManageEvents },
     { id: 'membership', label: 'Membership', visible: canManageEvents },
+    // After the event tabs, because it is about all of them: this is where an
+    // admin looks for "who signed up", whichever calendar it was.
+    //
+    // It used to be hidden from anybody who could manage events, on the
+    // reasoning that registrations live inside each event's card - they still
+    // do, and that action row stays - but it meant an admin whose job is the
+    // registrations had to pick a tab first and then find the button, which is
+    // a tour of somebody else's filing system. Payment Review still has no
+    // tab: the "Needs Attention" alert chip is its sole entry point.
+    { id: 'registrations', label: 'Registrations', visible: canViewRegistrations },
     { id: 'archive', label: 'Archive', visible: canManageEvents },
     { id: 'user-controls', label: 'User Controls', visible: isSuperUser || canAddUsers },
     { id: 'configuration', label: 'Setup / System Config', visible: isSuperUser }

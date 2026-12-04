@@ -97,6 +97,12 @@ export const DEFAULT_EVENT_FORM = {
   businessTypeLabel: '',
   capacity: '20',
   cashCheckOnly: false,
+  // Cash/Check Only events: treat a registration as paid rather than leaving
+  // a payment pending. The guild takes 15 dollars at the workshop door and
+  // wants a head count, not a ledger of debts - so nothing should nag about
+  // money the app was never going to collect. Switched off the day an event
+  // takes payment online instead.
+  assumePaidAtEvent: true,
   contactEmail: '',
   contactName: '',
   contactPhone: '',

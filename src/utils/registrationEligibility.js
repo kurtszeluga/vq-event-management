@@ -28,6 +28,15 @@ export function requiresBillingAddress(event) {
   return isPaidEvent(event);
 }
 
+// Whether this event's fee is collected at the door rather than tracked.
+// Mirrors assumesPaymentAtEvent in api/_lib/registration-capacity.js, which
+// the server applies when it writes the registration - the browser needs the
+// same answer to tell the registrant what to expect, and api/ cannot import
+// from src/.
+export function assumesPaymentAtEvent(event) {
+  return Boolean(event?.cashCheckOnly) && event?.assumePaidAtEvent !== false;
+}
+
 export function canPayLaterByCashCheck(event) {
   return isPaidEvent(event) && Boolean(event?.allowCashCheckPayment);
 }

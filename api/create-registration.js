@@ -36,6 +36,7 @@ import { getPermissionsForRole } from './admin-update-user-profile.js';
 import {
   PAYMENT_RESERVATION_EXPIRATION_MS,
   computeRegistrationSummary,
+  resolveAssumedPaymentAtEvent,
   getInitialPaymentStatus,
   getInitialRegistrationStatus,
   getReservationExpiryMillis,
@@ -1028,7 +1029,15 @@ async function createRegistration(db, payload, authorization) {
         paymentReceived: payload.paymentReceived
       })
       : null;
-    const paymentStatus = adminCollectedPayment ? 'Paid' : getInitialPaymentStatus({ isPaidEvent });
+    // A Cash/Check Only event that collects at the door records the
+    // registration as paid rather than leaving a debt nobody is tracking. An
+    // admin who says they took the cash themselves still wins, since their
+    // note names them.
+    const assumedPayment = adminCollectedPayment
+      ? null
+      : resolveAssumedPaymentAtEvent({ event, isPaidEvent, status });
+    const collectedPayment = adminCollectedPayment || assumedPayment;
+    const paymentStatus = collectedPayment ? 'Paid' : getInitialPaymentStatus({ isPaidEvent });
     const requiresSquarePayment = isPaidEvent && status === 'Pending Payment' && !payLaterByCashCheck;
 
     if (requiresSquarePayment && !payload.squarePaymentToken) {
@@ -1141,7 +1150,7 @@ async function createRegistration(db, payload, authorization) {
       email: payload.email,
       eventId: payload.eventId,
       amountDue,
-      amountPaid: adminCollectedPayment ? amountDue : (isPaidEvent ? 0 : amountDue),
+      amountPaid: collectedPayment ? amountDue : (isPaidEvent ? 0 : amountDue),
       eventCost,
       eventDate: event.date || '',
       eventPaymentRequired: isPaidEvent,
@@ -1166,10 +1175,11 @@ async function createRegistration(db, payload, authorization) {
       // shape across every registration.
       termsAcceptedVersion: membershipRegistration ? (payload.termsVersion || 'Membership Terms') : '',
       termsAcceptedDate: membershipRegistration ? FieldValue.serverTimestamp() : null,
-      paymentMethod: adminCollectedPayment?.method || '',
+      paymentMethod: collectedPayment?.method || '',
       paymentNote: adminCollectedPayment
         ? `Cash/check payment collected by ${authorization.actorName} at the time of registration.`
-        : (payLaterByCashCheck ? 'Registrant chose to pay later by cash/check.' : ''),
+        : (assumedPayment?.note
+          || (payLaterByCashCheck ? 'Registrant chose to pay later by cash/check.' : '')),
       paymentStatus,
       paymentUpdatedDate: FieldValue.serverTimestamp(),
       phone: payload.phone,

@@ -110,7 +110,12 @@ describe('Manage/Edit module list', () => {
     expect(labels.join(' ')).not.toContain('Setup / System Config');
   });
 
-  it('hides the Registrations tab once the admin can also manage events - it moves into the event cards instead', () => {
+  it('shows the Registrations tab to an admin who can also manage events', () => {
+    // It used to be hidden from them, on the reasoning that registrations
+    // live inside each event's card - they still do, and that action row
+    // stays - but it meant an admin whose job is the registrations had to
+    // pick an event tab first and then find the button. Changed on the user's
+    // instruction, 2026-12-04.
     signInAs({ permissions: ['viewRegistrations', 'manageEvents'] });
     render(<AdminDashboardPage />);
 
@@ -118,8 +123,19 @@ describe('Manage/Edit module list', () => {
       .getAllByRole('button')
       .map((button) => button.textContent);
 
-    expect(labels.join(' ')).not.toContain('Registrations');
+    expect(labels).toContain('Registrations');
     expect(labels).toContain('Retreats/Other Events');
+  });
+
+  it('leaves it out for an admin who may not see registrations at all', () => {
+    signInAs({ permissions: ['manageEvents'] });
+    render(<AdminDashboardPage />);
+
+    const labels = within(moduleNav())
+      .getAllByRole('button')
+      .map((button) => button.textContent);
+
+    expect(labels.join(' ')).not.toContain('Registrations');
   });
 
   it('gives a super user every module, in a stable order', () => {
@@ -133,6 +149,8 @@ describe('Manage/Edit module list', () => {
       'Business Listings',
       'For Sale',
       'Membership',
+      // After the event tabs, because it is about all of them.
+      'Registrations',
       'Archive',
       'User Controls',
       'Setup / System Config'
@@ -233,14 +251,27 @@ describe('selecting a module', () => {
     expect(screen.getByTestId('registration-panel')).toBeInTheDocument();
   });
 
-  it('opens Registrations from inside the Retreats/Other Events card for an admin who can also manage events', async () => {
+  it('opens Registrations from inside the Retreats/Other Events card, and from the nav', async () => {
+    // Two entry points now, which is the point: the card's action row for
+    // somebody already looking at that calendar, and the nav tab for somebody
+    // whose job is the registrations. Both have to work, and the test has to
+    // say which button it means now that the label appears twice.
     const user = userEvent.setup();
     signInAs({ permissions: ['viewRegistrations', 'manageEvents'] });
     render(<AdminDashboardPage />);
 
     await user.click(screen.getByRole('button', { name: 'Retreats/Other Events' }));
-    await user.click(screen.getByRole('button', { name: 'Registrations' }));
 
+    const fromCard = screen
+      .getAllByRole('button', { name: 'Registrations' })
+      .find((button) => !moduleNav().contains(button));
+
+    await user.click(fromCard);
+    expect(screen.getByTestId('registration-panel')).toBeInTheDocument();
+
+    const fromNav = within(moduleNav()).getByRole('button', { name: 'Registrations' });
+
+    await user.click(fromNav);
     expect(screen.getByTestId('registration-panel')).toBeInTheDocument();
   });
 });

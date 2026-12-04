@@ -143,6 +143,39 @@ export function getInitialPaymentStatus({ isPaidEvent }) {
   return isPaidEvent ? 'Pending' : 'No Charge';
 }
 
+// A Cash/Check Only event whose fee is collected at the door, where the guild
+// wants a head count rather than a ledger of debts.
+//
+// The flag only means anything on a Cash/Check Only event, and
+// api/admin-manage-event.js stores it false for every other kind - but it is
+// checked against cashCheckOnly here as well, so a tampered or stale request
+// cannot talk an online event into recording itself paid.
+//
+// ABSENT counts as on, which is why this reads `!== false` rather than
+// Boolean(). Every cash/check event saved before the field existed carries no
+// value for it, and requiring somebody to re-save each one before the
+// behaviour started would be a chore with no sign that it was needed -
+// a workshop would quietly keep collecting pending payments nobody tracks.
+// Switching it off writes false explicitly, which this respects.
+export function assumesPaymentAtEvent(event) {
+  return Boolean(event?.cashCheckOnly) && event?.assumePaidAtEvent !== false;
+}
+
+// What such a registration records: paid, by cash, for the full amount, and a
+// note that says where the money is rather than claiming the app saw it. The
+// admin can still correct any one of them in Payment Review if somebody did
+// not turn up or did not pay.
+export function resolveAssumedPaymentAtEvent({ event, isPaidEvent, status }) {
+  if (!isPaidEvent || status !== 'Registered' || !assumesPaymentAtEvent(event)) {
+    return null;
+  }
+
+  return {
+    method: 'Cash',
+    note: 'Assumed collected at the event - this event is cash/check only and does not track payment online.'
+  };
+}
+
 const MANUAL_CASH_CHECK_METHODS = ['Cash', 'Check'];
 
 // Admin-only shortcut: the member typically hands the admin cash/check at

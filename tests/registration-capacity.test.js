@@ -6,7 +6,9 @@ import {
   getArchiveBlockError,
   getEventCapacityError,
   getEventImagesError,
+  assumesPaymentAtEvent,
   getInitialPaymentStatus,
+  resolveAssumedPaymentAtEvent,
   getInitialRegistrationStatus,
   getReservationExpiryMillis,
   hasActiveWaitlistOffer,
@@ -592,4 +594,70 @@ test('computeRegistrationSummary handles an event with no registrations at all',
     seatsAvailable: 10,
     totalPaid: 0
   });
+});
+
+
+// A Cash/Check Only workshop whose 15 dollars is handed over at the door. The
+// guild wants a head count, not a ledger of debts, so the registration records
+// itself paid rather than leaving a payment pending that nothing will ever
+// collect online.
+const DOOR_PAID_EVENT = { assumePaidAtEvent: true, cashCheckOnly: true, cost: 15, isPaid: true };
+
+test('the flag only means anything on a cash/check-only event', () => {
+  assert.ok(assumesPaymentAtEvent(DOOR_PAID_EVENT));
+
+  // A tampered or stale request must not talk an online event into recording
+  // itself paid, which is why this is checked against cashCheckOnly here as
+  // well as being stored false by admin-manage-event.
+  assert.ok(!assumesPaymentAtEvent({ ...DOOR_PAID_EVENT, cashCheckOnly: false }));
+  assert.ok(!assumesPaymentAtEvent({ ...DOOR_PAID_EVENT, assumePaidAtEvent: false }));
+  assert.ok(!assumesPaymentAtEvent(null));
+
+  // Absent counts as ON: every cash/check event saved before the field
+  // existed carries no value for it, and making somebody re-save each one
+  // before the behaviour started would be a chore with nothing to show that
+  // it was needed.
+  assert.ok(assumesPaymentAtEvent({ cashCheckOnly: true, cost: 15, isPaid: true }));
+});
+
+test('a registration on such an event is recorded as paid by cash', () => {
+  const assumed = resolveAssumedPaymentAtEvent({
+    event: DOOR_PAID_EVENT,
+    isPaidEvent: true,
+    status: 'Registered'
+  });
+
+  assert.equal(assumed.method, 'Cash');
+  // The note says where the money is rather than claiming the app saw it.
+  assert.match(assumed.note, /Assumed collected at the event/);
+  assert.match(assumed.note, /does not track payment online/);
+});
+
+test('nothing is assumed for a seat that was not secured', () => {
+  // Same reasoning as the admin's own cash/check shortcut: a waitlisted
+  // registrant has no seat to have paid for.
+  for (const status of ['Waitlisted', 'Pending Payment', 'Cancelled']) {
+    assert.equal(
+      resolveAssumedPaymentAtEvent({ event: DOOR_PAID_EVENT, isPaidEvent: true, status }),
+      null,
+      status
+    );
+  }
+});
+
+test('nothing is assumed when there is nothing to pay, or the flag is off', () => {
+  assert.equal(
+    resolveAssumedPaymentAtEvent({ event: DOOR_PAID_EVENT, isPaidEvent: false, status: 'Registered' }),
+    null
+  );
+  assert.equal(
+    resolveAssumedPaymentAtEvent({
+      event: { ...DOOR_PAID_EVENT, assumePaidAtEvent: false },
+      isPaidEvent: true,
+      status: 'Registered'
+    }),
+    null
+  );
+  // Switched off is today's behaviour: the registration waits as Pending.
+  assert.equal(getInitialPaymentStatus({ isPaidEvent: true }), 'Pending');
 });

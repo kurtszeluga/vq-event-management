@@ -45,6 +45,7 @@ import {
   getPaidMembershipYear,
   isMembershipEvent
 } from '../../shared/membershipDues.js';
+import { assumesPaymentAtEvent } from '../utils/registrationEligibility.js';
 import { UNLISTED_EVENT_TYPES } from '../data/eventOptions.js';
 import {
   MEMBERSHIP_PHONE_TYPES,
@@ -1446,7 +1447,13 @@ function RegisterPage() {
                   {mustPayByCashCheck ? (
                     <p className="form-help">
                       This event is paid by cash or check only - no online payment option is offered.
-                      Your spot will be registered now, and payment will remain pending until received.
+                      {assumesPaymentAtEvent(event)
+                        // Said as the guild runs it: the fee is handed over at
+                        // the workshop, so telling the registrant a payment is
+                        // "pending" invites them to go looking for a way to
+                        // settle it online that does not exist.
+                        ? ` Your spot will be registered now - please bring your ${formatCurrency(getEventCostOn(event))} to the event.`
+                        : ' Your spot will be registered now, and payment will remain pending until received.'}
                     </p>
                   ) : null}
                   {!isPaidEvent ? (

@@ -1728,7 +1728,27 @@ function EventForm({
                     </small>
                   </span>
                 </label>
-              ) : null}
+              ) : (
+                <label className="checkbox-label registration-exception-checkbox">
+                  <input
+                    checked={Boolean(form.assumePaidAtEvent)}
+                    type="checkbox"
+                    onChange={(event) =>
+                      updateField('assumePaidAtEvent', event.target.checked)
+                    }
+                  />
+                  <span className="checkbox-label-copy">
+                    <strong>Assume the fee is collected at the event</strong>
+                    <small>
+                      A registration is recorded as paid by cash at the event, so
+                      nothing shows as a pending payment and Payment Review stays
+                      quiet. The cost is still shown to the registrant. Switch
+                      this off to track who has paid, and each registration waits
+                      as unpaid until you record it.
+                    </small>
+                  </span>
+                </label>
+              )}
             </>
           ) : null}
         </div>
@@ -2410,6 +2430,12 @@ export function buildEventPayload(form, showSupplyListUpload, asDraft) {
     capacity: !hasCapacity || form.capacityUnlimited ? 0 : Number(form.capacity || 0),
     capacityUnlimited: hasCapacity ? Boolean(form.capacityUnlimited) : true,
     cashCheckOnly: hasFees && form.isPaid === true ? Boolean(form.cashCheckOnly) : false,
+    // Only meaningful for a Cash/Check Only event: nothing else can assume a
+    // payment it never asked for. Stored false everywhere else so the server
+    // never has to ask what kind of event it is before trusting the flag.
+    assumePaidAtEvent: hasFees && form.isPaid === true && Boolean(form.cashCheckOnly)
+      ? Boolean(form.assumePaidAtEvent)
+      : false,
     contactEmail: form.contactEmail.trim(),
     contactName: toTitleCase(form.contactName.trim()),
     contactPhone: form.contactPhone.trim(),
