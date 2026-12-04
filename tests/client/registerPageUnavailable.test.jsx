@@ -140,6 +140,9 @@ describe('RegisterPage when registration is unavailable', () => {
 
     expect(LookupResult).toBeUndefined();
     expect(source).toMatch(/Renew your membership/);
+    // And the other dead end, for an address with no record at all: joining,
+    // not renewing. Found by testing on test with the check switched on.
+    expect(source).toMatch(/Join the Village Quilters/);
     expect(source).toMatch(/\$\{lookup\.membershipSignupEventId\}\/register/);
     expect(source).toMatch(/Please contact an administrator for assistance\./);
   });

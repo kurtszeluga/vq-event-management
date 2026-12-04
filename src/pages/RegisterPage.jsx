@@ -1569,7 +1569,23 @@ function LookupResult({
   if (lookup.status === 'membership-not-found') {
     return (
       <div className="form-error">
-        We could not find a Guild membership record for this email address. Guild membership is required to register. Please contact an administrator for assistance.
+        We could not find a Guild membership record for this email address.
+        {lookup.membershipSignupEventId ? (
+          <>
+            {' '}
+            {/* Joining, not renewing: this address has no record at all. The
+                same dead end as the lapsed-member refusal, and the same
+                answer - the signup is live and self-service, so sending
+                somebody to find an administrator asks a person to do what
+                they can do themselves. */}
+            <Link to={`/events/${lookup.membershipSignupEventId}/register`}>
+              Join the Village Quilters
+            </Link>
+            {' to register for this event.'}
+          </>
+        ) : (
+          ' Guild membership is required to register. Please contact an administrator for assistance.'
+        )}
       </div>
     );
   }
