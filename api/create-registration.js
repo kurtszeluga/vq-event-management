@@ -1928,7 +1928,16 @@ export function canRegisterOthers(actorProfile) {
     return true;
   }
 
-  return actorProfile.role === 'Admin' && actorProfile.permissions?.registerOthers === true;
+  // viewRegistrations as well as registerOthers, matching what the browser
+  // offers. Registering somebody on their behalf means reading the event's
+  // existing registrations - for the duplicate check and the seat count - and
+  // firestore.rules allows that read only to viewRegistrations. An Admin
+  // holding registerOthers alone therefore cannot complete the flow, so the
+  // dashboard hides the control; this keeps the server from honouring a
+  // request that a stale page could still send.
+  return actorProfile.role === 'Admin'
+    && actorProfile.permissions?.registerOthers === true
+    && actorProfile.permissions?.viewRegistrations === true;
 }
 
 async function getVerificationChallenge(transaction, db, payload, authorization) {

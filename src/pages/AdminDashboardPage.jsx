@@ -105,10 +105,22 @@ function AdminDashboardPage() {
     return filters.length ? filters : null;
   }, [canManageChallenges, canManageEvents, canManagePrograms, isSuperUser]);
   const canAddUsers = hasPermission('addUsers');
-  const canRegisterOthers = isSuperUser || hasPermission('registerOthers');
+  const canViewRegistrations = hasPermission('viewRegistrations');
+  // registerOthers depends on viewRegistrations, and the dependency is real
+  // rather than a policy choice: Register A Member opens the Registrations
+  // module, whose panel reads the registrations collection for the duplicate
+  // check and the seat count - and firestore.rules refuses that read to
+  // anybody without viewRegistrations.
+  //
+  // Offering the button without it was a dead end, not a degraded view: the
+  // click switched activeModule to 'registrations', which renders nothing
+  // without the permission, so the admin's event list vanished and no panel
+  // replaced it. Hiding the control is the honest answer - User Controls now
+  // says so when the box is ticked on its own.
+  const canRegisterOthers =
+    canViewRegistrations && (isSuperUser || hasPermission('registerOthers'));
   const canManageWaitlist = isSuperUser || hasPermission('manageWaitlist');
   const canReviewMemberships = isSuperUser || hasPermission('manageMembershipStatus');
-  const canViewRegistrations = hasPermission('viewRegistrations');
   // Single source of truth for the Manage/Edit row: the desktop buttons, the
   // collapsed mobile toggle's label, and the mobile list all read from this.
   const manageModules = [

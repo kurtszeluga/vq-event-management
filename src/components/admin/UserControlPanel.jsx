@@ -1855,6 +1855,20 @@ function PermissionPanel({
           </span>
         </label>
       ))}
+      {/* registerOthers cannot stand on its own: the panel behind Register A
+          Member reads the registrations collection for the duplicate check and
+          the seat count, and firestore.rules allows that read only to
+          viewRegistrations. Said at the moment the box is ticked, because
+          otherwise the symptom surfaces days later on somebody else's screen,
+          as a button that blanks the page instead of opening anything. */}
+      {role === 'Admin' && permissions.registerOthers && !permissions.viewRegistrations ? (
+        <span className="form-help">
+          <strong>Register Members On Their Behalf</strong> also needs{' '}
+          <strong>View Registrations</strong>: signing someone up means reading that
+          event&apos;s existing registrations, so on its own this does nothing and the
+          Register A Member button stays hidden.
+        </span>
+      ) : null}
     </div>
   );
 }

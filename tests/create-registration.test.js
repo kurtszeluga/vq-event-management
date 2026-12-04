@@ -153,21 +153,76 @@ describe('canRegisterOthers', () => {
     assert.equal(canRegisterOthers({ permissions: {}, role: 'Super User', status: 'Active' }), true);
   });
 
-  test('an Active Admin with the permission can', () => {
+  test('an Active Admin with both permissions can', () => {
     assert.equal(
-      canRegisterOthers({ permissions: { registerOthers: true }, role: 'Admin', status: 'Active' }),
+      canRegisterOthers({
+        permissions: { registerOthers: true, viewRegistrations: true },
+        role: 'Admin',
+        status: 'Active'
+      }),
       true
     );
   });
 
   test('an Active Admin without the permission cannot', () => {
     assert.equal(
-      canRegisterOthers({ permissions: { registerOthers: false }, role: 'Admin', status: 'Active' }),
+      canRegisterOthers({
+        permissions: { registerOthers: false, viewRegistrations: true },
+        role: 'Admin',
+        status: 'Active'
+      }),
       false
     );
     assert.equal(
       canRegisterOthers({ permissions: {}, role: 'Admin', status: 'Active' }),
       false
+    );
+  });
+
+  // The PAIR, not either one alone. registerOthers was offered as a working
+  // permission and was not one: the flow reads the event's existing
+  // registrations, which firestore.rules gives only to viewRegistrations, so
+  // an admin ticked for just this one got a button that blanked the page.
+  // The browser hides the control now; this is the matching server answer, so
+  // a stale page cannot still submit.
+  test('registerOthers alone cannot - it needs viewRegistrations with it', () => {
+    assert.equal(
+      canRegisterOthers({
+        permissions: { registerOthers: true, viewRegistrations: false },
+        role: 'Admin',
+        status: 'Active'
+      }),
+      false
+    );
+    assert.equal(
+      canRegisterOthers({
+        permissions: { registerOthers: true },
+        role: 'Admin',
+        status: 'Active'
+      }),
+      false
+    );
+  });
+
+  test('viewRegistrations alone does not grant it either', () => {
+    assert.equal(
+      canRegisterOthers({
+        permissions: { viewRegistrations: true },
+        role: 'Admin',
+        status: 'Active'
+      }),
+      false
+    );
+  });
+
+  test('a Super User stays exempt from the viewRegistrations requirement', () => {
+    assert.equal(
+      canRegisterOthers({
+        permissions: { registerOthers: false, viewRegistrations: false },
+        role: 'Super User',
+        status: 'Active'
+      }),
+      true
     );
   });
 

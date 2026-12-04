@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 let permissions = {};
 let subscribeCalled = 0;
 let registrationPanelProps = null;
+let eventListProps = null;
 
 const EVENTS = [
   { date: '2027-03-01', eventType: 'Lecture', id: 'e1', status: 'Published', title: 'Quilt History' },
@@ -81,7 +82,10 @@ vi.mock('../../src/components/PageHeader.jsx', () => ({
 // an account is given and whether their data is fetched - and rendering the
 // real ones drags in every service each one touches.
 vi.mock('../../src/components/admin/EventList.jsx', () => ({
-  default: () => <div data-testid="event-list" />
+  default: (props) => {
+    eventListProps = props;
+    return <div data-testid="event-list" />;
+  }
 }));
 vi.mock('../../src/components/admin/EventForm.jsx', () => ({
   default: () => <div data-testid="event-form" />
@@ -115,6 +119,7 @@ beforeEach(() => {
   permissions = {};
   subscribeCalled = 0;
   registrationPanelProps = null;
+  eventListProps = null;
 });
 
 afterEach(cleanup);
@@ -344,5 +349,48 @@ describe('an admin with neither', () => {
     render(<AdminDashboardPage />);
 
     expect(subscribeCalled).toBe(0);
+  });
+});
+
+
+// Register A Member was a dead end for exactly this account shape.
+//
+// The button is drawn from canRegisterOthers, but the panel behind it is
+// reached by switching activeModule to 'registrations' - a module that
+// renders nothing without viewRegistrations. So the click blanked the page:
+// the event list went away with the module change and no panel replaced it.
+// Underneath, firestore.rules refuses the registrations read to anybody
+// without viewRegistrations, so the panel could not have worked anyway.
+describe('registerOthers without viewRegistrations', () => {
+  // Opens the Programs tab before reading EventList's props: an account that
+  // also holds viewRegistrations does not land on an event module, so without
+  // this the list is simply never rendered and the assertion reads null.
+  async function openProgramsTab() {
+    render(<AdminDashboardPage />);
+    await userEvent.click(screen.getByRole('button', { name: 'Programs' }));
+  }
+
+  it('does not offer Register A Member, rather than offering a dead end', async () => {
+    permissions = { managePrograms: true, registerOthers: true };
+
+    await openProgramsTab();
+
+    expect(eventListProps.canRegisterOthers).toBe(false);
+  });
+
+  it('still offers it once viewRegistrations is there too', async () => {
+    permissions = { managePrograms: true, registerOthers: true, viewRegistrations: true };
+
+    await openProgramsTab();
+
+    expect(eventListProps.canRegisterOthers).toBe(true);
+  });
+
+  it('and viewRegistrations on its own does not turn it on', async () => {
+    permissions = { managePrograms: true, viewRegistrations: true };
+
+    await openProgramsTab();
+
+    expect(eventListProps.canRegisterOthers).toBe(false);
   });
 });
