@@ -45,6 +45,18 @@ import {
 const MEMBERSHIP_FILTERS = ['All', 'Pending', 'Active', 'Inactive', 'Archived', 'Unknown'];
 const MEMBERSHIP_PAYMENT_FILTERS = ['All', 'Pending', 'Paid', 'Imported', 'Waived', 'Refunded'];
 const MEMBERSHIP_PAYMENT_METHODS = ['Cash', 'Check', 'Comped'];
+
+// The methods an admin may choose, plus whatever this profile already carries.
+// Only Cash, Check and Comped are things an admin does by hand; 'Online' is
+// written by the server when dues are paid by card, and it has to be
+// selectable or the select cannot display it.
+function getMembershipPaymentMethods(current) {
+  const stored = String(current || '').trim();
+
+  return stored && !MEMBERSHIP_PAYMENT_METHODS.includes(stored)
+    ? [stored, ...MEMBERSHIP_PAYMENT_METHODS]
+    : MEMBERSHIP_PAYMENT_METHODS;
+}
 const QUICK_FILTERS = [
   { key: 'all', label: 'All Profiles' },
   { key: 'pending-review', label: 'Pending Review' },
@@ -606,7 +618,13 @@ function UserControlPanel({
             }
           >
             <option value="">Not recorded until paid</option>
-            {MEMBERSHIP_PAYMENT_METHODS.map((method) => (
+            {/* The stored method first when it is not one an admin can pick.
+                Dues paid by card record 'Online', which is not in this list
+                because nobody takes an online payment by hand - and a select
+                whose value matches no option falls back to the placeholder,
+                so a member who had just paid $11 by card read as "Not
+                recorded until paid" beside a Paid status. */}
+            {getMembershipPaymentMethods(form.membershipPaymentMethod).map((method) => (
               <option key={method} value={method}>
                 {method}
               </option>

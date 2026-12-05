@@ -381,8 +381,15 @@ service cloud.firestore {
           || request.resource.data.membershipMemberId is string)
         && (!('membershipPaymentAmount' in request.resource.data)
           || request.resource.data.membershipPaymentAmount is number)
+        // 'Online' because dues can now be paid by card at the signup, and
+        // activatePaidMembership records the method on the profile. That write
+        // is server-side and bypasses these rules, so leaving 'Online' out
+        // here did not block it - it made the profile UNWRITABLE from the
+        // browser afterwards, which would have failed the Membership Profiles
+        // card and the whole CSV import on any member who paid by card.
+        // The payments collection already allows it (see the rule below).
         && (!('membershipPaymentMethod' in request.resource.data)
-          || validStatus(request.resource.data.membershipPaymentMethod, ['', 'Cash', 'Check', 'Comped']))
+          || validStatus(request.resource.data.membershipPaymentMethod, ['', 'Online', 'Cash', 'Check', 'Comped']))
         && (!('membershipPaymentNote' in request.resource.data)
           || request.resource.data.membershipPaymentNote is string)
         && (!('membershipPaymentStatus' in request.resource.data)

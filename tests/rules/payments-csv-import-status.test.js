@@ -202,3 +202,57 @@ describe('the payment status list is still a whitelist', () => {
     );
   });
 });
+
+
+// The same trap, caught again on 2026-12-05 and the same shape as the one
+// above. activatePaidMembership now records which method the dues were paid
+// by, and a card payment writes 'Online' - a value the PROFILE rule did not
+// list, though the payments rule already did. The server write succeeded
+// regardless, because it runs on the Admin SDK and bypasses rules. What it
+// left behind was a profile the BROWSER could no longer write at all, so the
+// Membership Profiles card and the whole CSV import would have failed on
+// every member who paid their dues by card - a permission denial naming no
+// field, appearing days after the change that caused it.
+describe('a profile whose dues were paid by card', () => {
+  const paidByCard = {
+    ...importedProfileUpdate,
+    membershipPaymentAmount: 11,
+    membershipPaymentMethod: 'Online',
+    membershipPaymentNote: 'Membership dues recorded from the registration (Online).',
+    membershipPaymentStatus: 'Paid',
+    membershipYearPaid: 2027
+  };
+
+  // Where the gap actually was, and it is narrower than it first looked.
+  // UPDATES run through validUserAdminUpdate(), which checks the field list
+  // but not this value, so an existing profile was never at risk. CREATE runs
+  // through validUser(), which does check it - and 'Online' was missing from
+  // that list while the payments rule already allowed it.
+  test('can be created, now that validUser lists the method', async () => {
+    const db = await seed();
+
+    await assertSucceeds(
+      setDoc(doc(db, 'users', 'created-online'), { ...paidByCard, userId: 'created-online' })
+    );
+  });
+
+  test('but the list is still a whitelist', async () => {
+    const db = await seed();
+
+    await assertFails(
+      setDoc(doc(db, 'users', 'created-wampum'), {
+        ...paidByCard,
+        membershipPaymentMethod: 'Wampum',
+        userId: 'created-wampum'
+      })
+    );
+  });
+
+  test('and updating a profile that already carries it still works', async () => {
+    const db = await seed();
+
+    await assertSucceeds(
+      setDoc(doc(db, 'users', MEMBER_ID), paidByCard, { merge: true })
+    );
+  });
+});
