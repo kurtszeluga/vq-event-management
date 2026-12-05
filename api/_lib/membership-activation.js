@@ -106,32 +106,49 @@ export async function activatePaidMembership(db, registrationId) {
       }
 
       const profile = { id: profileSnap.id, ...profileSnap.data() };
-
-      if (!shouldActivateMembership(profile)) {
-        return { activated: false, reason: `Membership is ${profile.membershipStatus || 'Unknown'}.` };
-      }
-
       const now = FieldValue.serverTimestamp();
-      const activation = {
-        membershipStatus: 'Active',
-        membershipUpdatedDate: now,
-        // WHICH year these dues bought, so a roster for a given year is a
-        // comparison and the registration gate can ask "paid for this year"
-        // rather than trusting that somebody ran the Annual Refresh in
-        // January. The membership event's own year first - the guild runs one
-        // event per year, so the event is what says which one was sold - and
-        // otherwise the year today's dues would buy, which is the following
-        // one from 1 October.
-        membershipYearPaid: await resolvePaidYear(db, registration),
+      // Whether the STATUS changes. Separate from whether the money gets
+      // recorded, which it always does: a member renewing while still Active
+      // has nothing to activate, but their dues and the year those dues bought
+      // still have to land on the profile. Treating "already Active" as
+      // nothing to do left a renewal invisible and, worse, left
+      // membershipYearPaid on last year.
+      const activatable = shouldActivateMembership(profile);
+      const paidYear = await resolvePaidYear(db, registration);
+      const method = String(registration.paymentMethod || '').trim() || 'Online';
+      const amount = Number(registration.amountPaid || 0);
+      const note = `Membership dues recorded from the registration (${method}).`;
+
+      // What the PROFILE says about the dues, so "has she paid?" is answerable
+      // where it is asked - User Controls, and the member's own My Profile -
+      // without opening the registration. The same five fields an admin
+      // recording dues by hand writes in api/admin-update-user-profile.js, so
+      // however the money arrived the profile ends up the same shape.
+      //
+      // Before this, a member could pay by card and their profile still read
+      // "Imported, $0.00" from whatever CSV last touched it.
+      const duesPayment = {
+        membershipPaymentAmount: amount,
+        membershipPaymentMethod: method,
+        membershipPaymentNote: note,
+        membershipPaymentStatus: 'Paid',
+        membershipPaymentUpdatedDate: now,
+        membershipYearPaid: paidYear,
         updatedDate: now
       };
+      const activation = activatable
+        ? {
+          membershipStatus: 'Active',
+          membershipUpdatedDate: now
+        }
+        : {};
       // Normally the registration flow has already lifted the archive - it
       // refuses a signup on an archived profile until the registrant confirms
       // a reactivation. This covers the rest: a cash or check membership
       // recorded weeks later, and a profile archived between registering and
       // paying. Written as the profile that comes back, so the directory sync
       // below sees the finished state.
-      const reactivation = isArchivedProfileRecord(profile)
+      const reactivation = activatable && isArchivedProfileRecord(profile)
         ? {
           archivedBy: FieldValue.delete(),
           archivedDate: FieldValue.delete(),
@@ -148,7 +165,40 @@ export async function activatePaidMembership(db, registrationId) {
         }
         : {};
 
-      transaction.update(profileRef, { ...activation, ...reactivation });
+      transaction.update(profileRef, { ...duesPayment, ...activation, ...reactivation });
+
+      // The history row behind both payment panels. At a DETERMINISTIC id
+      // derived from the registration, because this runs after the payment
+      // commits and four routes may call it - an auto-id would add a duplicate
+      // line to the member's history every time one of them ran again.
+      const paymentId = `membership-${registrationId}`;
+
+      transaction.set(db.collection('payments').doc(paymentId), {
+        amount,
+        amountDue: Number(registration.amountDue || 0),
+        createdBy: profile.userId || profileId,
+        createdByEmail: registration.email || profile.email || '',
+        createdByName: registration.name || profile.name || '',
+        createdDate: now,
+        entityId: profileId,
+        entityType: 'Membership',
+        eventId: String(registration.eventId || ''),
+        method,
+        note,
+        paymentId,
+        processor: method === 'Online' ? 'Square' : 'Manual',
+        registrationId,
+        registrationStatus: registration.status || '',
+        squareTransactionId: String(registration.squareTransactionId || ''),
+        status: 'Paid',
+        updatedMembershipSnapshot: {
+          membershipStatus: activatable ? 'Active' : (profile.membershipStatus || 'Unknown'),
+          profileStatus: reactivation.status || profile.status || 'Active',
+          userId: profile.userId || profileId
+        },
+        updatedRegistrationSnapshot: {}
+      });
+
       // An Active membership on an Active profile belongs in the member
       // directory, and nothing else would have put it there - the directory is
       // only ever rebuilt by whoever changes the profile.
@@ -156,11 +206,23 @@ export async function activatePaidMembership(db, registrationId) {
         db,
         transaction,
         profileId,
-        { ...profile, ...activation, ...reactivation, status: reactivation.status || profile.status },
+        {
+          ...profile,
+          ...duesPayment,
+          ...activation,
+          ...reactivation,
+          status: reactivation.status || profile.status
+        },
         now
       );
 
-      return { activated: true, profileId, reactivated: Boolean(reactivation.status) };
+      return {
+        activated: activatable,
+        paymentRecorded: true,
+        profileId,
+        reactivated: Boolean(reactivation.status)
+      };
+
     });
   } catch (error) {
     console.error('Could not activate the paid membership', registrationId, error);

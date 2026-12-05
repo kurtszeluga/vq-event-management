@@ -94,10 +94,24 @@ test('a lapsed or archived membership comes back; one already Active is left alo
     assert.equal((await activatePaidMembership(db, 'reg-1')).activated, true, membershipStatus);
   }
 
+  // Already Active: the STATUS is left alone, because there is nothing to
+  // change. The dues are still recorded - that is the renewal case, and
+  // skipping it entirely was a bug. A member who renews in December while
+  // still Active would have kept membershipYearPaid on the old year, and
+  // membershipDuesAreCurrent asks `paidFor >= thisYear`, so come January the
+  // most paid-up member in the guild would have read as lapsed.
   const { db, writes } = activationDb({ profile: { membershipStatus: 'Active', status: 'Active' } });
+  const alreadyActive = await activatePaidMembership(db, 'reg-1');
 
-  assert.equal((await activatePaidMembership(db, 'reg-1')).activated, false);
-  assert.deepEqual(writes, []);
+  assert.equal(alreadyActive.activated, false);
+  assert.equal(alreadyActive.paymentRecorded, true);
+
+  const profileWrite = writes.find((write) => write.path === 'users/user-1');
+
+  assert.ok(profileWrite, 'the dues still have to land on the profile');
+  assert.equal(profileWrite.value.membershipStatus, undefined, 'status is not rewritten');
+  assert.equal(profileWrite.value.membershipPaymentStatus, 'Paid');
+  assert.equal(profileWrite.value.membershipYearPaid, 2027);
 
   // A profile with no membership field at all reads as Unknown, so it
   // activates rather than being skipped for having nothing to compare.
@@ -318,4 +332,89 @@ test('an event with no year of its own falls back to what today would buy', asyn
   const profileWrite = writes.find((write) => write.path === 'users/user-1');
 
   assert.equal(profileWrite.value.membershipYearPaid, getPaidMembershipYear(Date.now()));
+});
+
+
+// Asked for on 2026-12-05, after a live sandbox card payment on test: the
+// membership went Active but the profile's payment panel still read
+// "Imported, $0.00" from the last CSV, in User Controls AND on the member's
+// own My Profile page. The money was on the registration and nowhere a person
+// looks to ask "has she paid?".
+test('the dues are recorded on the profile, not just on the registration', async () => {
+  const { db, writes } = activationDb({
+    profile: { membershipStatus: 'Inactive', status: 'Active' },
+    registration: { ...PAID_MEMBERSHIP, amountDue: 11, amountPaid: 11, paymentMethod: 'Online' }
+  });
+  const result = await activatePaidMembership(db, 'reg-1');
+
+  assert.equal(result.activated, true);
+  assert.equal(result.paymentRecorded, true);
+
+  const profileWrite = writes.find((write) => write.path === 'users/user-1');
+
+  assert.equal(profileWrite.value.membershipPaymentStatus, 'Paid');
+  assert.equal(profileWrite.value.membershipPaymentMethod, 'Online');
+  assert.equal(profileWrite.value.membershipPaymentAmount, 11);
+  assert.equal(profileWrite.value.membershipYearPaid, 2027);
+});
+
+// The row behind both payment histories - User Controls' and My Profile's.
+// Both read the payments collection by entityId, so without this the member
+// has an Active membership with no record of paying for it.
+test('a membership payment row is written for the history panels', async () => {
+  const { db, writes } = activationDb({
+    profile: { membershipStatus: 'Pending', status: 'Active' },
+    registration: { ...PAID_MEMBERSHIP, amountDue: 11, amountPaid: 11, paymentMethod: 'Online', squareTransactionId: 'sq-99' }
+  });
+
+  await activatePaidMembership(db, 'reg-1');
+
+  const payment = writes.find((write) => String(write.path).startsWith('payments/'));
+
+  assert.ok(payment, 'the history panels read this collection');
+  assert.equal(payment.value.entityType, 'Membership');
+  assert.equal(payment.value.entityId, 'user-1');
+  assert.equal(payment.value.status, 'Paid');
+  assert.equal(payment.value.amount, 11);
+  assert.equal(payment.value.processor, 'Square');
+  assert.equal(payment.value.squareTransactionId, 'sq-99');
+});
+
+// The id is derived from the registration rather than generated. This runs
+// after the payment commits and four routes may call it - the card, the Square
+// webhook behind it, Payment Review, and cash taken at signup - so an auto-id
+// would add a duplicate line to the member's history on every re-run.
+test('running twice does not add a second history row', async () => {
+  const registration = { ...PAID_MEMBERSHIP, amountPaid: 11, paymentMethod: 'Online' };
+  const first = activationDb({ profile: { membershipStatus: 'Pending', status: 'Active' }, registration });
+  const second = activationDb({ profile: { membershipStatus: 'Active', status: 'Active' }, registration });
+
+  await activatePaidMembership(first.db, 'reg-1');
+  await activatePaidMembership(second.db, 'reg-1');
+
+  const paths = [...first.writes, ...second.writes]
+    .filter((write) => String(write.path).startsWith('payments/'))
+    .map((write) => write.path);
+
+  assert.equal(paths.length, 2, 'both runs write');
+  assert.equal(new Set(paths).size, 1, 'to the same document');
+  assert.equal(paths[0], 'payments/membership-reg-1');
+});
+
+// A cash or check membership recorded in Payment Review comes through the same
+// function, so the profile has to say Cash rather than defaulting to Online.
+test('a cash membership records its own method, not Online', async () => {
+  const { db, writes } = activationDb({
+    profile: { membershipStatus: 'Pending', status: 'Active' },
+    registration: { ...PAID_MEMBERSHIP, amountPaid: 50, paymentMethod: 'Check' }
+  });
+
+  await activatePaidMembership(db, 'reg-1');
+
+  const profileWrite = writes.find((write) => write.path === 'users/user-1');
+  const payment = writes.find((write) => String(write.path).startsWith('payments/'));
+
+  assert.equal(profileWrite.value.membershipPaymentMethod, 'Check');
+  assert.equal(payment.value.method, 'Check');
+  assert.equal(payment.value.processor, 'Manual');
 });
