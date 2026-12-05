@@ -740,3 +740,48 @@ describe('Register Myself: the admin preselected', () => {
     expect(screen.getByLabelText('Search Members')).toBeTruthy();
   });
 });
+
+// Reported 2026-12-05 with a screenshot: a member who already held a
+// registration showed TWO red boxes at once - the duplicate, and "this event
+// requires online card payment" - with no way to tell which was stopping the
+// submit. Only the duplicate was: the payment one clears by ticking the
+// override. profileIssue and profileWarning were already suppressed while a
+// duplicate is showing; this one was not.
+//
+// The same screenshot showed Membership Status "Inactive" sitting directly
+// under "already has an active registration", which reads as a contradiction.
+// They are separate things, and the message now says so - setting a member
+// Inactive does not release their registration.
+describe('when the member already has a registration', () => {
+  const DUPLICATE = { email: 'ada@example.com', eventId: 'event-3', status: 'Registered' };
+
+  it('shows the duplicate as the only blocker', async () => {
+    const user = userEvent.setup();
+
+    renderPanel({ event: PAID_UNSUPPORTED_EVENT, existingRegistrations: [DUPLICATE] });
+    await searchAndSelect(user, 'ada', 'Ada Lovelace');
+
+    expect(screen.getByText(/already has an active registration/)).toBeInTheDocument();
+    expect(screen.queryByText(/requires online card payment/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Register Member' })).toBeDisabled();
+  });
+
+  it('says that changing the membership status will not clear it', async () => {
+    const user = userEvent.setup();
+
+    renderPanel({ event: PAID_UNSUPPORTED_EVENT, existingRegistrations: [DUPLICATE] });
+    await searchAndSelect(user, 'ada', 'Ada Lovelace');
+
+    expect(screen.getByText(/membership status is a separate thing/i)).toBeInTheDocument();
+    expect(screen.getByText(/refund or cancel that registration/i)).toBeInTheDocument();
+  });
+
+  it('still warns about card payment once the duplicate is out of the way', async () => {
+    const user = userEvent.setup();
+
+    renderPanel({ event: PAID_UNSUPPORTED_EVENT, existingRegistrations: [] });
+    await searchAndSelect(user, 'ada', 'Ada Lovelace');
+
+    expect(screen.getByText(/requires online card payment/)).toBeInTheDocument();
+  });
+});

@@ -332,8 +332,9 @@ function AdminRegisterMemberPanel({
               {duplicateRegistration ? (
                 <p className="form-error">
                   {selectedMemberDisplayName} already has an active registration for this event
-                  (status: {duplicateRegistration.status}). Use Change to pick a different member,
-                  or manage the existing registration from the table behind this dialog.
+                  (status: {duplicateRegistration.status}). Their membership status is a separate
+                  thing and changing it does not clear this - refund or cancel that registration
+                  to sign them up again, or use Change to pick a different member.
                 </p>
               ) : null}
               <dl className="registration-detail-grid">
@@ -377,7 +378,12 @@ function AdminRegisterMemberPanel({
                   </span>
                 </label>
               ) : null}
-              {unsupported ? (
+              {/* Suppressed while a duplicate is showing, the same way
+                  profileIssue and profileWarning are. Two red boxes at once
+                  gave no clue which one was actually stopping the submit -
+                  and this one is clearable by ticking the override, while
+                  the duplicate is not. */}
+              {unsupported && !duplicateRegistration ? (
                 <p className="form-error">
                   This event requires online card payment, which admin-initiated registration does
                   not support unless the override above is checked. Check it to accept cash or
