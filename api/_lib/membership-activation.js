@@ -140,7 +140,11 @@ export async function activatePaidMembership(db, registrationId) {
 
     return await db.runTransaction(async (transaction) => {
       const profileRef = db.collection('users').doc(profileId);
+      const paymentRef = db.collection('payments').doc(`membership-${registrationId}`);
       const profileSnap = await transaction.get(profileRef);
+      // Read before any write, and read it at all because of what the second
+      // run would otherwise do - see the before-snapshot below.
+      const existingPaymentSnap = await transaction.get(paymentRef);
 
       if (!profileSnap.exists) {
         return { activated: false, reason: 'The member profile was not found.' };
@@ -214,7 +218,7 @@ export async function activatePaidMembership(db, registrationId) {
       // line to the member's history every time one of them ran again.
       const paymentId = `membership-${registrationId}`;
 
-      transaction.set(db.collection('payments').doc(paymentId), {
+      transaction.set(paymentRef, {
         amount,
         amountDue: Number(registration.amountDue || 0),
         createdBy: profile.userId || profileId,
@@ -246,7 +250,23 @@ export async function activatePaidMembership(db, registrationId) {
           // firestore.rules pins the TOP-LEVEL keys with hasOnly, and nothing
           // client-side writes these rows, so keeping the pair in here avoids
           // a rules change that would only ever matter in theory.
-          before: snapshotMembership(profile),
+          // The ORIGINAL before-state, kept across re-runs.
+          //
+          // This function is idempotent for the profile, but the payment row
+          // is written with set(), which rewrites the whole document - so a
+          // second run recaptured `before` from a profile the FIRST run had
+          // already made Active. The snapshot then said the member was Active
+          // and paid up before they paid, and a refund restoring it did
+          // nothing at all while still writing its refund row.
+          //
+          // Found on test 2026-12-05 by paying dues and refunding them: the
+          // Refunded row appeared, the membership stayed Active. A second run
+          // is routine - the Square webhook backstops the card payment, and
+          // Payment Review can mark the same registration paid again.
+          before: existingPaymentSnap.exists
+            && existingPaymentSnap.data().updatedMembershipSnapshot?.before
+            ? existingPaymentSnap.data().updatedMembershipSnapshot.before
+            : snapshotMembership(profile),
           after: snapshotMembership({ ...profile, ...duesPayment, ...activation })
         },
         updatedRegistrationSnapshot: {}

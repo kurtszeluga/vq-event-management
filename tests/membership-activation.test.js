@@ -600,3 +600,54 @@ test('a missing registration is reported, not thrown', async () => {
   assert.equal((await revertRefundedMembership(db, 'reg-1')).reverted, false);
   assert.equal((await revertRefundedMembership(db, '')).reverted, false);
 });
+
+// The bug the live refund test found on 2026-12-05.
+//
+// activatePaidMembership is idempotent for the PROFILE, but it writes the
+// payment row with set(), which rewrites the whole document. A second run -
+// routine, since the Square webhook backstops the card payment and Payment
+// Review can mark the same registration paid again - recaptured `before` from
+// a profile the first run had already made Active. The snapshot then claimed
+// the member was Active and paid up BEFORE they paid, so the refund restored
+// that and changed nothing, while still writing its Refunded row. On test the
+// member stayed Active with the refund sitting in their history.
+test('a second activation keeps the first run\'s before-state', async () => {
+  const registration = { ...PAID_MEMBERSHIP, amountPaid: 11, paymentMethod: 'Online' };
+  const first = activationDb({
+    profile: { membershipPaymentStatus: 'Imported', membershipStatus: 'Inactive', status: 'Active' },
+    registration
+  });
+
+  await activatePaidMembership(first.db, 'reg-1');
+
+  const firstRow = first.writes.find((write) => write.path === 'payments/membership-reg-1');
+
+  assert.equal(firstRow.value.updatedMembershipSnapshot.before.membershipStatus, 'Inactive');
+  assert.equal(firstRow.value.updatedMembershipSnapshot.before.membershipYearPaid, null);
+
+  // The webhook arrives. The profile is Active and paid up by now, and the
+  // row from the first run is already there.
+  const second = activationDb({
+    payments: { 'membership-reg-1': firstRow.value },
+    profile: {
+      membershipPaymentStatus: 'Paid',
+      membershipStatus: 'Active',
+      membershipYearPaid: 2027,
+      status: 'Active'
+    },
+    registration
+  });
+
+  await activatePaidMembership(second.db, 'reg-1');
+
+  const secondRow = second.writes.find((write) => write.path === 'payments/membership-reg-1');
+
+  assert.equal(
+    secondRow.value.updatedMembershipSnapshot.before.membershipStatus,
+    'Inactive',
+    'the original before-state has to survive, or a refund restores the paid state'
+  );
+  assert.equal(secondRow.value.updatedMembershipSnapshot.before.membershipYearPaid, null);
+  // The after side is still current, so the drift guard keeps working.
+  assert.equal(secondRow.value.updatedMembershipSnapshot.after.membershipYearPaid, 2027);
+});
