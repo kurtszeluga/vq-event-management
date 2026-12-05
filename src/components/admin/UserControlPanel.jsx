@@ -454,6 +454,32 @@ function UserControlPanel({
         throw new Error('Select at least one admin permission before saving an Admin profile.');
       }
 
+      // registerOthers cannot do anything without viewRegistrations: the
+      // Register A Member flow reads the event's existing registrations, and
+      // firestore.rules refuses that read without it. The dashboard hides the
+      // control and the server refuses the request, so this pair saves an
+      // admin who has been told they may register members and will find no
+      // button - the exact misconfiguration that sent Kurt looking for a bug
+      // on 2026-12-04.
+      //
+      // Refused rather than warned. The note beside the checkbox came first
+      // and was too easy to save straight past, which is a guard that only
+      // works on somebody already paying attention. No service-account
+      // exemption here: the pair is broken for a mailbox too, and that
+      // exemption exists for holding NO permissions, which is a deliberate
+      // state, not for holding a combination that cannot work.
+      if (
+        canManageAdminUsers &&
+        roleForSave === 'Admin' &&
+        permissionsForSave.registerOthers &&
+        !permissionsForSave.viewRegistrations
+      ) {
+        throw new Error(
+          'Register Members On Their Behalf needs View Registrations to work. '
+            + 'Tick View Registrations as well, or untick Register Members On Their Behalf.'
+        );
+      }
+
       const payload = {
         billingAddress: buildBillingAddress(form.billingAddress),
         email: form.email.trim(),
@@ -1865,8 +1891,8 @@ function PermissionPanel({
         <span className="form-help">
           <strong>Register Members On Their Behalf</strong> also needs{' '}
           <strong>View Registrations</strong>: signing someone up means reading that
-          event&apos;s existing registrations, so on its own this does nothing and the
-          Register A Member button stays hidden.
+          event&apos;s existing registrations, so on its own it does nothing. Saving
+          this combination is refused.
         </span>
       ) : null}
     </div>

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,6 +33,7 @@ const ADMIN = {
 };
 
 let listedUser = ADMIN;
+const updateUserProfile = vi.fn(() => Promise.resolve());
 
 vi.mock('../../src/lib/firebase.js', () => ({ auth: {}, db: {} }));
 
@@ -46,7 +47,7 @@ vi.mock('../../src/services/userService.js', () => ({
     return () => {};
   },
   updateUserPasswordByAdmin: vi.fn(),
-  updateUserProfile: vi.fn(() => Promise.resolve())
+  updateUserProfile: (...args) => updateUserProfile(...args)
 }));
 
 vi.mock('../../src/services/registrationService.js', () => ({
@@ -62,6 +63,7 @@ const { default: UserControlPanel } = await import('../../src/components/admin/U
 afterEach(cleanup);
 beforeEach(() => {
   listedUser = ADMIN;
+  updateUserProfile.mockClear();
 });
 
 function renderPanel() {
@@ -139,5 +141,60 @@ describe('registerOthers ticked without viewRegistrations', () => {
     await user.click(permissionCheckbox('View Registrations'));
 
     expect(screen.getByText(WARNING)).toBeInTheDocument();
+  });
+});
+
+
+// The note alone was not enough. Kurt's words on 2026-12-05: "check register
+// other doesn't give me a block it's a suttle note and allows the save without
+// the view registrations checked." A warning beside a checkbox only works on
+// somebody already reading it, and the cost of saving past it lands on a
+// different person days later. The panel already refuses an Admin with no
+// permissions at all, so refusing a combination that cannot work is the same
+// rule, not a new kind of strictness.
+describe('saving the broken pair', () => {
+  it('is refused, and says which box to tick', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await openEditForm(user);
+
+    await user.click(screen.getByRole('button', { name: /save user/i }));
+
+    // findAllByText: the panel surfaces a refused save in two places at once -
+    // setError above the list and setFormError inside the form - so the single
+    // match query throws on the very message it is looking for.
+    expect(await screen.findAllByText(/needs View Registrations to work/i)).not.toHaveLength(0);
+    expect(updateUserProfile).not.toHaveBeenCalled();
+  });
+
+  it('saves once View Registrations is ticked', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await openEditForm(user);
+
+    await user.click(permissionCheckbox('View Registrations'));
+    await user.click(screen.getByRole('button', { name: /save user/i }));
+
+    await waitFor(() => expect(updateUserProfile).toHaveBeenCalled());
+
+    const [, payload] = updateUserProfile.mock.calls[0];
+
+    expect(payload.permissions.registerOthers).toBe(true);
+    expect(payload.permissions.viewRegistrations).toBe(true);
+  });
+
+  // The other direction: an admin who holds neither is untouched by this rule.
+  it('does not block an admin who holds neither', async () => {
+    listedUser = {
+      ...ADMIN,
+      permissions: { managePrograms: true, registerOthers: false, viewRegistrations: false }
+    };
+    const user = userEvent.setup();
+    renderPanel();
+    await openEditForm(user);
+
+    await user.click(screen.getByRole('button', { name: /save user/i }));
+
+    await waitFor(() => expect(updateUserProfile).toHaveBeenCalled());
   });
 });
