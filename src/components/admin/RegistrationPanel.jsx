@@ -935,7 +935,12 @@ function RegistrationPanel({
                   >
                     View/Edit Registrations
                   </button>
-                  {canRegisterOthers && group.event && !isUnlistedSignup(group) ? (
+                  {/* Register A Member is offered on an unlisted signup too;
+                      only Register Myself is not. Same rule as the event card
+                      in EventList - one control, not two - and the Membership
+                      card needs it, because a member paying their dues by
+                      cheque has to be recordable somewhere. */}
+                  {canRegisterOthers && group.event ? (
                     <button
                       className="button-link button-reset secondary-action compact-action"
                       type="button"
@@ -1215,7 +1220,9 @@ function RegistrationPanel({
                 )}
               </div>
               <div className="form-actions registration-detail-footer-actions">
-                {canRegisterOthers && group.event && !isUnlistedSignup(group) ? (
+                {/* As above: the signup gets Register A Member, not Register
+                    Myself. */}
+                {canRegisterOthers && group.event ? (
                   <button
                     className="button-link button-reset secondary-action"
                     type="button"
