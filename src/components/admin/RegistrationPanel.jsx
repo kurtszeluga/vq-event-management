@@ -1056,6 +1056,29 @@ function RegistrationPanel({
                             <td data-label="Registrant">
                               <strong>{registration.name || 'Registrant'}</strong>
                               <span>{registration.email || 'No email'}</span>
+                              {/* A guest registration says so in the first
+                                  column, not only in Profile.
+                                  
+                                  Profile is the last column before Actions,
+                                  which is pinned sticky-right - so Profile is
+                                  structurally the first thing to slide out of
+                                  sight when the table outgrows its card, which
+                                  it does at ordinary laptop widths. On
+                                  2026-12-05 that cost a long detour: one email
+                                  had two rows, a matched one still Registered
+                                  and a guest one already refunded, and the
+                                  only column distinguishing them was the one
+                                  off the edge of the screen. The names differ
+                                  too - a matched row shows the profile's name,
+                                  a guest row its own - so they read as two
+                                  different people until you scroll.
+                                  
+                                  Only the guest case is marked: matched is the
+                                  norm and a badge on every row would say
+                                  nothing. */}
+                              {registration.userId ? null : (
+                                <span className="registrant-guest-flag">Guest / no profile</span>
+                              )}
                               {registration.combinedCount > 1 ? (
                                 <span>{registration.combinedCount} registration records combined</span>
                               ) : null}

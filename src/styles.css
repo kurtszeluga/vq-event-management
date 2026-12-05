@@ -4124,6 +4124,18 @@ div.csv-preview-warning {
   min-width: 900px;
 }
 
+/* A guest registration carries no profile, which until now was only legible
+   in the Profile column - the last one before the sticky Actions column, and
+   therefore the first to be clipped when the table outgrows its card. The
+   marker moved into the Registrant cell; this is what makes it read as a flag
+   rather than a third line of address. */
+.registration-table .registrant-guest-flag {
+  color: #8a5a00;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
 /* Seven columns - Registrant through Actions - do not fit a laptop, so
    .user-table-wrap scrolls horizontally. Actions is the one column an admin
    always needs and it sat at the far right, so reaching Details or Edit meant
