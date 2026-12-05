@@ -396,6 +396,14 @@ function RegisterPage() {
   // code exactly as an anonymous visitor does.
   const usingSignedInProfile = Boolean(currentUser && userProfile?.email)
     && !isStandaloneSignup;
+  // An unlisted signup reached while signed in. usingSignedInProfile is false
+  // here by design - the signup runs its own code-only identity check rather
+  // than the lookup - but the email still ends up locked to the signed-in
+  // account, and until now nothing on the page said so or offered a way out.
+  // Reported 2026-12-05: "it automatically came up with my gmail account up
+  // without having to enter anything... and there's no way to reset the form".
+  const signedInStandaloneSignup = Boolean(currentUser && userProfile?.email)
+    && isStandaloneSignup;
 
   // Signing out is the only honest way to register a different address while
   // signed in. The server refuses the alternative outright - createRegistration
@@ -910,9 +918,13 @@ function RegisterPage() {
         ]}
         eyebrow="Registration"
         title={`Register For ${event.title}`}
-        description={isStandaloneSignup
-          ? 'Enter your email address and press Submit. We will email you a 6-digit code to confirm it, then you can fill in the rest of the form.'
-          : 'Start with your email address so we can check your profile and membership.'}
+        description={signedInStandaloneSignup
+          ? `You are signed in as ${userProfile.email}, so this signup is for that account `
+            + 'and no emailed code is needed. To sign somebody else up, use Sign Out And Use '
+            + 'A Different Email below.'
+          : isStandaloneSignup
+            ? 'Enter your email address and press Submit. We will email you a 6-digit code to confirm it, then you can fill in the rest of the form.'
+            : 'Start with your email address so we can check your profile and membership.'}
       />
       <ConfirmDialog
         cancelLabel="No Thanks"
@@ -961,7 +973,7 @@ function RegisterPage() {
             ) : null}
           </label>
           )}
-          {usingSignedInProfile ? (
+          {usingSignedInProfile || signedInStandaloneSignup ? (
             <button
               className="button-link button-reset secondary-action"
               disabled={submitting || Boolean(confirmation)}

@@ -491,18 +491,23 @@ function EventList({
                 card. */}
             {isListing ? null : (
             <div className="card-actions-row">
-              {/* An unlisted signup gets one control, not two. "Register
-                  Myself" and "Register A Member" are the same panel with a
-                  different profile preselected, which reads as a real choice
-                  on a class and as noise on a membership signup - the admin is
-                  signing somebody up either way, themselves included.
+              {/* An unlisted signup gets one control, not two: Register A
+                  Member, and no Register Myself. "Register Myself" and
+                  "Register A Member" are the same panel with a different
+                  profile preselected, which reads as a real choice on a class
+                  and as noise on a membership signup - the admin is signing
+                  somebody up either way, themselves included.
+
+                  That was the intent; the code gave an unlisted type NEITHER
+                  control, so the Membership card had no way to sign anyone up
+                  at all and a member paying their dues by cheque could not be
+                  recorded without using the public link. Reported 2026-12-05.
 
                   Worth knowing before using it: admin-initiated registration
                   has no card-entry path, so the server only accepts it for a
                   paid event when cash or cheque is taken (the override in the
                   panel). Anyone paying by card has to use the signup link. */}
-              {unlistedTypes.has(event.eventType) ? null : (
-              registrationUnavailableReason ? (
+              {registrationUnavailableReason ? (
                 // The reason in place of the controls, rather than controls
                 // that open a page saying the same thing.
                 //
@@ -528,7 +533,8 @@ function EventList({
                   that only for an admin-authorized request. Without the handler
                   (or the permission behind it) it stays the member-facing page,
                   which is the right fallback rather than a dead control. */}
-              {canRegisterOthers && onRegisterSelf ? (
+              {unlistedTypes.has(event.eventType) ? null : (
+              canRegisterOthers && onRegisterSelf ? (
                 <button
                   className="button-link button-reset secondary-action"
                   type="button"
@@ -544,7 +550,7 @@ function EventList({
                 >
                   {waitlistOnly ? 'Join Waitlist' : 'Register Myself'}
                 </Link>
-              )}
+              ))}
               {/* Its twin above has always said "Join Waitlist" on a full
                   event; this one kept saying "Register A Member", so a full
                   card read as though one of the two could still take an
@@ -562,7 +568,7 @@ function EventList({
                 </button>
               ) : null}
               </>
-              ))}
+              )}
             </div>
             )}
           </div>
