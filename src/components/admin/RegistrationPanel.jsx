@@ -52,7 +52,18 @@ const MANUAL_PAYMENT_METHOD_OPTIONS = ['Cash', 'Check'];
 // than the list, with no way to tell which card was unaccounted for. Two
 // archived events with one Programs (1) beside them reads as a miscount.
 export const ACTIVITY_FILTERS = ['Programs', 'Workshops', 'Retreat', 'Challenges', 'Membership', 'Other'];
-const DEFAULT_YEAR_FILTER = String(new Date().getFullYear());
+// All Years, not the current one.
+//
+// The guild's programme year runs into the next calendar year, so from about
+// October onward nearly every live event is dated next year - and defaulting
+// to this year hid them. Worse, it hid them silently: a membership event has
+// no date and so matched every year, which was enough to suppress the "try
+// All Years" empty-state hint. An admin opening Registrations in December saw
+// one membership and concluded that was all there was.
+//
+// The year filter is a narrowing tool. Archiving already keeps history out of
+// the Active list, so there is nothing for this default to protect against.
+export const DEFAULT_YEAR_FILTER = '';
 
 // null means unrestricted, and stays null rather than defaulting to
 // ACTIVITY_FILTERS: the two are equivalent now that every type maps to a
@@ -397,7 +408,7 @@ function RegistrationPanel({
     const years = new Set();
 
     registrationScopes.forEach((scope) => {
-      const year = getYearFilterValue(scope.eventDate);
+      const year = getScopeYear(scope);
 
       if (year) {
         years.add(year);
@@ -406,7 +417,7 @@ function RegistrationPanel({
 
     // Keeps whatever year is selected on the list even when nothing is
     // registered in it, so the control never displays a value it does not
-    // offer - the default is the current year, which may well be empty.
+    // offer.
     if (yearFilter) {
       years.add(yearFilter);
     }
@@ -1122,6 +1133,17 @@ function RegistrationPanel({
                                     <DetailItem label="Registered Date" value={formatDateTime(registration.registrationDate)} />
                                     {registration.eventType === 'Membership' ? (
                                       <>
+                                        {/* Which year these dues bought, read
+                                            off the event - the guild sells one
+                                            membership event per year, so the
+                                            event is what says which one this
+                                            registration is. First in the block
+                                            because it is the fact the rest of
+                                            the row is about. */}
+                                        <DetailItem
+                                          label="Membership Year"
+                                          value={group.event?.membershipYear || 'Not set on the event'}
+                                        />
                                         <DetailItem
                                           label="Phone Type"
                                           value={getMembershipPhoneTypeLabel(registration.membershipPhoneType)}
@@ -2245,8 +2267,37 @@ function matchesScopeActivity(scope, activityFilter) {
   return !activityFilter || getActivityFilterValue(scope.eventType) === activityFilter;
 }
 
-function matchesScopeYear(scope, yearFilter) {
-  return matchesYearFilter(scope.eventDate, yearFilter);
+export function matchesScopeYear(scope, yearFilter) {
+  if (!yearFilter) {
+    return true;
+  }
+
+  const scopeYear = getScopeYear(scope);
+
+  // An event with no year at all still matches every filter, as it always
+  // has: that is a dated event whose date is missing or unreadable, and
+  // dropping it would lose it from every year rather than just one.
+  return !scopeYear || scopeYear === yearFilter;
+}
+
+// The year a scope belongs to.
+//
+// A membership event is not on the calendar and carries no date, so the
+// date-derived year was empty and it matched EVERY year - picking 2025 still
+// showed the 2027 membership, which is the one answer that cannot be right.
+// membershipYear is the year it actually sells.
+function getScopeYear(scope) {
+  const membershipYear = Number(scope?.event?.membershipYear);
+
+  if (
+    isMembershipEvent({ eventType: scope?.eventType })
+    && Number.isInteger(membershipYear)
+    && membershipYear > 0
+  ) {
+    return String(membershipYear);
+  }
+
+  return getYearFilterValue(scope?.eventDate);
 }
 
 function matchesEventStatus(event, statusFilter) {
@@ -2291,16 +2342,6 @@ export function getActivityFilterValue(eventType = '') {
 // registration sitting in it. Challenges used to be the one type carved out
 // here, by name; every dateless event has the same problem, so the carve-out
 // is about the missing date rather than the type that first hit it.
-function matchesYearFilter(dateValue, yearFilter) {
-  if (!yearFilter) {
-    return true;
-  }
-
-  const yearValue = getYearFilterValue(dateValue);
-
-  return !yearValue || yearValue === yearFilter;
-}
-
 function getYearFilterValue(dateValue) {
   if (!dateValue) {
     return '';

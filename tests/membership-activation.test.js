@@ -6,6 +6,7 @@ import {
   activatePaidMembership,
   isArchivedProfile,
   isPaidMembershipRegistration,
+  revertRefundedMembership,
   shouldActivateMembership
 } from '../api/_lib/membership-activation.js';
 
@@ -23,7 +24,12 @@ const PAID_MEMBERSHIP = {
 
 // Records every write so the directory half can be checked too: activating a
 // membership is what puts a member in the directory, and nothing else would.
-function activationDb({ event = { membershipYear: 2027 }, profile = {}, registration = PAID_MEMBERSHIP } = {}) {
+function activationDb({
+  event = { membershipYear: 2027 },
+  payments = {},
+  profile = {},
+  registration = PAID_MEMBERSHIP
+} = {}) {
   const writes = [];
   const ref = (path) => ({ path });
   const snapshot = (data, id) => ({
@@ -43,10 +49,22 @@ function activationDb({ event = { membershipYear: 2027 }, profile = {}, registra
     }),
     runTransaction: async (callback) => callback({
       delete: (target) => writes.push({ op: 'delete', path: target.path }),
-      get: async (target) => snapshot(
-        target.path.startsWith('users/') ? profile : registration,
-        target.path.split('/')[1]
-      ),
+      get: async (target) => {
+        const id = target.path.split('/')[1];
+
+        if (target.path.startsWith('users/')) {
+          return snapshot(profile, id);
+        }
+
+        // A payments doc that was never seeded comes back not-exists, which is
+        // what the revert reads to tell "no payment recorded" from "already
+        // refunded".
+        if (target.path.startsWith('payments/')) {
+          return snapshot(payments[id] ?? null, id);
+        }
+
+        return snapshot(registration, id);
+      },
       set: (target, value) => writes.push({ op: 'set', path: target.path, value }),
       update: (target, value) => writes.push({ op: 'update', path: target.path, value })
     })
@@ -417,4 +435,168 @@ test('a cash membership records its own method, not Online', async () => {
   assert.equal(profileWrite.value.membershipPaymentMethod, 'Check');
   assert.equal(payment.value.method, 'Check');
   assert.equal(payment.value.processor, 'Manual');
+});
+
+// A refunded membership puts the member back the way the payment found them.
+//
+// Kurt, 2026-12-05: "if we do a membership refund shouldn't the membership
+// status revert to inactive or somethin?" - then, better: "revert the
+// membership status and dates back to the previous state". The second version
+// is the one built, and the renewal case below is why it matters.
+const REFUNDED_MEMBERSHIP = {
+  ...PAID_MEMBERSHIP,
+  amountPaid: 50,
+  paymentMethod: 'Online',
+  paymentStatus: 'Refunded'
+};
+
+function paymentRow(before, after) {
+  return {
+    amount: 50,
+    processor: 'Square',
+    status: 'Paid',
+    updatedMembershipSnapshot: { after, before }
+  };
+}
+
+const LAPSED_BEFORE = {
+  membershipPaymentAmount: 0,
+  membershipPaymentMethod: null,
+  membershipPaymentNote: null,
+  membershipPaymentStatus: 'Pending',
+  membershipStatus: 'Inactive',
+  membershipYearPaid: null
+};
+const PAID_AFTER = {
+  membershipPaymentAmount: 50,
+  membershipPaymentMethod: 'Online',
+  membershipPaymentNote: 'Membership dues recorded from the registration (Online).',
+  membershipPaymentStatus: 'Paid',
+  membershipStatus: 'Active',
+  membershipYearPaid: 2027
+};
+
+test('a refunded membership is put back the way the payment found it', async () => {
+  const { db, writes } = activationDb({
+    payments: { 'membership-reg-1': paymentRow(LAPSED_BEFORE, PAID_AFTER) },
+    profile: { ...PAID_AFTER, status: 'Active' },
+    registration: REFUNDED_MEMBERSHIP
+  });
+  const result = await revertRefundedMembership(db, 'reg-1');
+
+  assert.equal(result.reverted, true);
+
+  const profileWrite = writes.find((write) => write.path === 'users/user-1');
+
+  assert.equal(profileWrite.value.membershipStatus, 'Inactive');
+  assert.equal(profileWrite.value.membershipPaymentStatus, 'Pending');
+  assert.equal(profileWrite.value.membershipPaymentAmount, 0);
+  // Was never set before the payment, so it has to go away rather than become
+  // 0 - a profile reading "paid for year 0" is worse than one reading nothing.
+  assert.equal(typeof profileWrite.value.membershipYearPaid, 'object');
+  assert.notEqual(profileWrite.value.membershipYearPaid, 2027);
+});
+
+// The case a fixed "Inactive" gets wrong, and the reason this is a restore.
+test('a renewal refund leaves this year\'s membership intact', async () => {
+  const activeFor2026 = { ...LAPSED_BEFORE, membershipStatus: 'Active', membershipYearPaid: 2026 };
+  const { db, writes } = activationDb({
+    payments: { 'membership-reg-1': paymentRow(activeFor2026, PAID_AFTER) },
+    profile: { ...PAID_AFTER, status: 'Active' },
+    registration: REFUNDED_MEMBERSHIP
+  });
+
+  await revertRefundedMembership(db, 'reg-1');
+
+  const profileWrite = writes.find((write) => write.path === 'users/user-1');
+
+  assert.equal(profileWrite.value.membershipStatus, 'Active', 'still a member of this year');
+  assert.equal(profileWrite.value.membershipYearPaid, 2026);
+});
+
+test('a refund row is written so the history shows both halves', async () => {
+  const { db, writes } = activationDb({
+    payments: { 'membership-reg-1': paymentRow(LAPSED_BEFORE, PAID_AFTER) },
+    profile: { ...PAID_AFTER, status: 'Active' },
+    registration: REFUNDED_MEMBERSHIP
+  });
+
+  await revertRefundedMembership(db, 'reg-1');
+
+  const refund = writes.find((write) => write.path === 'payments/membership-refund-reg-1');
+
+  assert.ok(refund, 'the member paid and was refunded; both belong in the history');
+  assert.equal(refund.value.status, 'Refunded');
+  assert.equal(refund.value.amount, 50);
+  assert.equal(refund.value.entityType, 'Membership');
+});
+
+// The guard that stops this undoing somebody else's work.
+test('a membership changed since the payment is left alone', async () => {
+  const { db, writes } = activationDb({
+    payments: { 'membership-reg-1': paymentRow(LAPSED_BEFORE, PAID_AFTER) },
+    // An admin has since set them Archived, or a CSV import has run.
+    profile: { ...PAID_AFTER, membershipStatus: 'Archived', status: 'Active' },
+    registration: REFUNDED_MEMBERSHIP
+  });
+  const result = await revertRefundedMembership(db, 'reg-1');
+
+  assert.equal(result.reverted, false);
+  assert.match(result.reason, /changed since/i);
+  assert.deepEqual(writes, [], 'nothing is touched');
+});
+
+test('a payment with no before-state is left alone', async () => {
+  const { db, writes } = activationDb({
+    payments: { 'membership-reg-1': { amount: 50, status: 'Paid' } },
+    profile: { ...PAID_AFTER, status: 'Active' },
+    registration: REFUNDED_MEMBERSHIP
+  });
+  const result = await revertRefundedMembership(db, 'reg-1');
+
+  assert.equal(result.reverted, false);
+  assert.match(result.reason, /nothing to put back/i);
+  assert.deepEqual(writes, []);
+});
+
+test('running twice does nothing the second time', async () => {
+  const { db, writes } = activationDb({
+    payments: {
+      'membership-reg-1': paymentRow(LAPSED_BEFORE, PAID_AFTER),
+      'membership-refund-reg-1': { status: 'Refunded' }
+    },
+    profile: { ...LAPSED_BEFORE, status: 'Active' },
+    registration: REFUNDED_MEMBERSHIP
+  });
+  const result = await revertRefundedMembership(db, 'reg-1');
+
+  assert.equal(result.reverted, false);
+  assert.match(result.reason, /already been applied/i);
+  assert.deepEqual(writes, []);
+});
+
+test('nothing happens for a membership that was not refunded, or another event type', async () => {
+  const paid = activationDb({
+    payments: { 'membership-reg-1': paymentRow(LAPSED_BEFORE, PAID_AFTER) },
+    profile: { ...PAID_AFTER, status: 'Active' }
+  });
+
+  assert.equal((await revertRefundedMembership(paid.db, 'reg-1')).reverted, false);
+  assert.deepEqual(paid.writes, []);
+
+  const workshop = activationDb({
+    payments: { 'membership-reg-1': paymentRow(LAPSED_BEFORE, PAID_AFTER) },
+    profile: { ...PAID_AFTER, status: 'Active' },
+    registration: { ...REFUNDED_MEMBERSHIP, eventType: 'Workshop' }
+  });
+
+  assert.equal((await revertRefundedMembership(workshop.db, 'reg-1')).reverted, false);
+  assert.deepEqual(workshop.writes, []);
+});
+
+test('a missing registration is reported, not thrown', async () => {
+  const { db } = activationDb({ registration: null });
+
+  assert.equal((await revertRefundedMembership(db, 'reg-1')).reverted, false);
+  assert.equal((await revertRefundedMembership(db, '')).reverted, false);
 });

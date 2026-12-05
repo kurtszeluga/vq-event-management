@@ -13,6 +13,7 @@ import { USER_PERMISSION_OPTIONS, normalizePermissions } from '../data/userRoles
 import { DEFAULT_US_STATE, US_STATES } from '../data/usStates.js';
 import { auth, db, firebaseConfigured } from '../lib/firebase.js';
 import { applyMemberDirectorySync } from '../services/memberDirectoryProfile.js';
+import { membershipDuesAreCurrent } from '../../shared/membershipState.js';
 import { subscribeToMembershipPayments } from '../services/registrationService.js';
 import { confirmOwnEmailChange, startOwnEmailChange } from '../services/userService.js';
 import { formatCurrency } from '../utils/eventFormat.js';
@@ -455,6 +456,15 @@ function ProfilePage() {
                   <dd>{getDisplayMembershipStatus(userProfile)}</dd>
                 </div>
                 <div>
+                  {/* Which year the dues bought. The status alone cannot say
+                      it: dues paid from 1 October buy the FOLLOWING year, so
+                      a member can be Active today and already paid up for
+                      next year - and from 1 January an Active member who has
+                      not renewed is still Active but no longer current. */}
+                  <dt>Membership Year</dt>
+                  <dd>{formatMembershipYear(userProfile)}</dd>
+                </div>
+                <div>
                   <dt>Membership Payment</dt>
                   <dd>{formatMembershipPaymentSummary(userProfile)}</dd>
                 </div>
@@ -824,6 +834,22 @@ function getDisplayMembershipStatus(profile) {
   }
 
   return profile.role === 'Super User' ? 'N/A' : profile.membershipStatus || 'Unknown';
+}
+
+// The membership year these dues cover, and whether that is still current.
+//
+// "2027 (current)" rather than a bare number, because the number on its own
+// invites the wrong reading in both directions: a member who paid in October
+// sees next year's number and wonders if something is wrong, and a member
+// still showing last year's has no way to tell that it has lapsed.
+function formatMembershipYear(profile) {
+  const paidFor = Number(profile?.membershipYearPaid);
+
+  if (!Number.isInteger(paidFor)) {
+    return 'Not recorded';
+  }
+
+  return membershipDuesAreCurrent(profile) ? `${paidFor} (current)` : `${paidFor} (not current)`;
 }
 
 function formatMembershipPaymentSummary(profile) {

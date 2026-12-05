@@ -13,7 +13,10 @@ import {
 import { getRequireMembershipCheck } from './_lib/membership-settings.js';
 import { syncEventRegistrantNames } from './_lib/event-registrant-names.js';
 import { syncEventRegistrationSheet } from './_lib/event-registration-sheet.js';
-import { activatePaidMembership } from './_lib/membership-activation.js';
+import {
+  activatePaidMembership,
+  revertRefundedMembership
+} from './_lib/membership-activation.js';
 import { initializeAdminApp } from './_lib/public-event-feed.js';
 import { verifyFirebaseIdToken } from './_lib/firebase-token.js';
 import { enforceRateLimit } from './_lib/rate-limit.js';
@@ -235,6 +238,7 @@ export default async function handler(request, response) {
     // who chose to pay later is not paid yet and is activated by Payment
     // Review instead, through the same function.
     await activatePaidMembership(db, result.registrationId);
+    await revertRefundedMembership(db, result.registrationId);
     const confirmationContext = result.confirmationContext;
 
     delete result.confirmationContext;

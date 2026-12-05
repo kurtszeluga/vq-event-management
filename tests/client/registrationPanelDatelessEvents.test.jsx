@@ -84,12 +84,23 @@ describe('an event with no date', () => {
     expect(screen.getByText('Undated Challenge')).toBeTruthy();
   });
 
-  it('still hides a dated event from an earlier year', () => {
+  it('shows a dated event from an earlier year by default, and hides it on request', async () => {
+    const user = userEvent.setup();
+
     render(<RegistrationPanel canManageEvents currentUserProfile={{}} />);
 
-    // The guard on the change above: no date means the year cannot disagree,
-    // not that the year filter stopped being applied.
-    expect(screen.queryByText('Earlier Year Workshop')).toBeNull();
+    // The default became All Years on 2026-12-05: defaulting to the current
+    // calendar year hid the guild's whole upcoming season every December,
+    // silently, because a dateless membership still matched and suppressed the
+    // empty-state hint.
+    expect(screen.getByText('Earlier Year Workshop')).toBeTruthy();
+
+    // Its own year is on the list and still selects it. That the filter bites
+    // the other way is pinned in tests/client/registrationYearFilter.test.js,
+    // which can build a scope for a year this fixture does not contain.
+    await user.selectOptions(screen.getByRole('combobox'), String(new Date().getFullYear() - 1));
+
+    expect(screen.getByText('Earlier Year Workshop')).toBeTruthy();
   });
 
   it('counts the dateless events and keeps them under the Membership filter', async () => {
@@ -98,7 +109,9 @@ describe('an event with no date', () => {
 
     expect(screen.getByRole('button', { name: 'Membership (1)' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Challenges (1)' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Workshops (0)' })).toBeTruthy();
+    // 1, not 0: the earlier-year workshop is in scope under the All Years
+    // default rather than filtered out before anyone asked.
+    expect(screen.getByRole('button', { name: 'Workshops (1)' })).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: /^Membership/ }));
 

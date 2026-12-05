@@ -3,7 +3,10 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { verifyFirebaseIdToken } from './_lib/firebase-token.js';
 import { syncEventRegistrantNames } from './_lib/event-registrant-names.js';
 import { syncEventRegistrationSheet } from './_lib/event-registration-sheet.js';
-import { activatePaidMembership } from './_lib/membership-activation.js';
+import {
+  activatePaidMembership,
+  revertRefundedMembership
+} from './_lib/membership-activation.js';
 import { enforceRateLimit } from './_lib/rate-limit.js';
 import { isSeatHoldingRegistration } from './_lib/registration-capacity.js';
 import { createNextWaitlistOffer } from './_lib/waitlist.js';
@@ -202,6 +205,10 @@ export default async function handler(request, response) {
     // way a card payment does. A no-op for every other event type, and for an
     // update that did not land on Paid.
     await activatePaidMembership(db, registrationId);
+    // The other direction: a refunded membership puts the member back the
+    // way the payment found them. Both are guarded on the registration's
+    // own state, so only one of them ever does anything.
+    await revertRefundedMembership(db, registrationId);
 
     const isRefundCancellation = isRefundCancellationUpdate({
       paymentUpdate: effectivePaymentUpdate,

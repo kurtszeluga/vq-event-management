@@ -26,6 +26,47 @@ import { getPermissionsForRole } from '../admin-update-user-profile.js';
 // module's callers and tests already use.
 export { ACTIVATABLE_MEMBERSHIP_STATUSES, isArchivedProfileRecord as isArchivedProfile };
 
+// The membership fields a dues payment writes, and therefore the exact set a
+// refund has to put back.
+//
+// Deliberately NOT role, permissions or the archive stamps. Activating can
+// strip an admin role from a profile that was archived carrying one, and
+// putting that back on a refund would hand administrative access to somebody
+// whose money has just been returned. Re-archiving is left alone for the same
+// reason: archiving is an account decision somebody made, a refund is a money
+// event, and silently locking an account out because a payment was reversed is
+// a bigger act than the refund itself.
+const REVERTIBLE_FIELDS = [
+  'membershipStatus',
+  'membershipYearPaid',
+  'membershipPaymentStatus',
+  'membershipPaymentMethod',
+  'membershipPaymentAmount',
+  'membershipPaymentNote'
+];
+
+// null rather than undefined for a field that was not set, because the
+// snapshot has to be able to say "this had no value" - restoring it means
+// deleting the field, not writing 0 or an empty string. A first-time member
+// who pays and is refunded must end up with NO membershipYearPaid, not 0.
+function snapshotMembership(source) {
+  return REVERTIBLE_FIELDS.reduce(
+    (snapshot, field) => ({
+      ...snapshot,
+      [field]: source?.[field] === undefined ? null : source[field]
+    }),
+    {}
+  );
+}
+
+function sameMembershipState(profile, snapshot) {
+  return REVERTIBLE_FIELDS.every((field) => {
+    const current = profile?.[field] === undefined ? null : profile[field];
+
+    return current === (snapshot?.[field] === undefined ? null : snapshot[field]);
+  });
+}
+
 export function shouldActivateMembership(profile) {
   return canActivateMembershipOnPayment(profile);
 }
@@ -194,7 +235,19 @@ export async function activatePaidMembership(db, registrationId) {
         updatedMembershipSnapshot: {
           membershipStatus: activatable ? 'Active' : (profile.membershipStatus || 'Unknown'),
           profileStatus: reactivation.status || profile.status || 'Active',
-          userId: profile.userId || profileId
+          userId: profile.userId || profileId,
+          // What this payment changed, both sides of it, so a refund can put
+          // back the state the member was actually in rather than guessing at
+          // a fixed "Inactive". A member who was Active for this year and paid
+          // early for the next one should come out of a refund still Active
+          // for this year - a fixed value cannot express that.
+          //
+          // Nested inside this map on purpose: validPayment() in
+          // firestore.rules pins the TOP-LEVEL keys with hasOnly, and nothing
+          // client-side writes these rows, so keeping the pair in here avoids
+          // a rules change that would only ever matter in theory.
+          before: snapshotMembership(profile),
+          after: snapshotMembership({ ...profile, ...duesPayment, ...activation })
         },
         updatedRegistrationSnapshot: {}
       });
@@ -228,5 +281,156 @@ export async function activatePaidMembership(db, registrationId) {
     console.error('Could not activate the paid membership', registrationId, error);
 
     return { activated: false, reason: error.message || 'The membership could not be activated.' };
+  }
+}
+
+// Whether this registration is a membership whose money has gone back.
+export function isRefundedMembershipRegistration(registration) {
+  return isMembershipEvent({ eventType: registration?.eventType })
+    && registration?.paymentStatus === 'Refunded';
+}
+
+// The reverse of activatePaidMembership: a refunded membership puts the
+// member back the way the payment found them.
+//
+// Asked for on 2026-12-05 - "if we do a membership refund shouldn't the
+// membership status revert" - and built as a restore rather than a fixed
+// "Inactive", on the user's own refinement. The fixed value is wrong for the
+// renewal case: a member who is Active for this year and pays early for the
+// next one, then gets refunded, is still a paid-up member of THIS year.
+// Only the state the payment actually changed should come back.
+//
+// Optimistic: it restores only while the profile still looks the way the
+// payment left it. If an admin edited the membership, or a CSV import ran, or
+// another payment landed in between, the profile has moved on and putting the
+// old values back would silently undo somebody's work - so it stops and says
+// so, leaving the fix to a person who can see the whole picture.
+//
+// Called after the write that marked the registration refunded has committed,
+// in the same places and for the same reasons as its opposite. Never throws:
+// a membership that fails to revert is visible and fixable in User Controls,
+// while an exception here would unwind a refund that has already been paid.
+export async function revertRefundedMembership(db, registrationId) {
+  if (!registrationId) {
+    return { reverted: false, reason: 'No registration was given.' };
+  }
+
+  try {
+    const registrationSnap = await db.collection('registrations').doc(registrationId).get();
+
+    if (!registrationSnap.exists) {
+      return { reverted: false, reason: 'The registration was not found.' };
+    }
+
+    const registration = registrationSnap.data();
+
+    if (!isRefundedMembershipRegistration(registration)) {
+      return { reverted: false, reason: 'This is not a refunded membership registration.' };
+    }
+
+    const profileId = String(registration.userId || '').trim();
+
+    if (!profileId) {
+      return { reverted: false, reason: 'This registration carries no member profile.' };
+    }
+
+    return await db.runTransaction(async (transaction) => {
+      const paymentRef = db.collection('payments').doc(`membership-${registrationId}`);
+      const refundRef = db.collection('payments').doc(`membership-refund-${registrationId}`);
+      const profileRef = db.collection('users').doc(profileId);
+      const paymentSnap = await transaction.get(paymentRef);
+      const refundSnap = await transaction.get(refundRef);
+      const profileSnap = await transaction.get(profileRef);
+
+      if (!profileSnap.exists) {
+        return { reverted: false, reason: 'The member profile was not found.' };
+      }
+
+      if (refundSnap.exists) {
+        return { reverted: false, reason: 'This refund has already been applied.' };
+      }
+
+      // A membership paid before the before-snapshot existed, or one an admin
+      // recorded straight onto the profile. There is no record of what to put
+      // back, and inventing one would be worse than leaving it to a person.
+      const previous = paymentSnap.exists ? paymentSnap.data().updatedMembershipSnapshot?.before : null;
+      const applied = paymentSnap.exists ? paymentSnap.data().updatedMembershipSnapshot?.after : null;
+
+      if (!previous || !applied) {
+        return {
+          reverted: false,
+          reason: 'This payment carries no before-state, so there is nothing to put back.'
+        };
+      }
+
+      const profile = profileSnap.data();
+
+      if (!sameMembershipState(profile, applied)) {
+        return {
+          reverted: false,
+          reason: 'The membership has changed since this payment, so it was left alone.'
+        };
+      }
+
+      const now = FieldValue.serverTimestamp();
+      const restore = REVERTIBLE_FIELDS.reduce(
+        (payload, field) => ({
+          ...payload,
+          [field]: previous[field] === null || previous[field] === undefined
+            ? FieldValue.delete()
+            : previous[field]
+        }),
+        {}
+      );
+
+      transaction.update(profileRef, {
+        ...restore,
+        membershipPaymentUpdatedDate: now,
+        membershipUpdatedDate: now,
+        updatedDate: now
+      });
+
+      // Its own row rather than rewriting the payment's: the member did pay,
+      // and then was refunded. Both are true and both belong in the history.
+      transaction.set(refundRef, {
+        amount: Number(registration.amountPaid || paymentSnap.data().amount || 0),
+        amountDue: 0,
+        createdBy: profile.userId || profileId,
+        createdByEmail: registration.email || profile.email || '',
+        createdByName: registration.name || profile.name || '',
+        createdDate: now,
+        entityId: profileId,
+        entityType: 'Membership',
+        eventId: String(registration.eventId || ''),
+        method: String(registration.paymentMethod || '').trim() || 'Online',
+        note: 'Membership dues refunded; the membership was put back as it was before the payment.',
+        paymentId: `membership-refund-${registrationId}`,
+        processor: paymentSnap.data().processor || 'Manual',
+        registrationId,
+        registrationStatus: registration.status || '',
+        squareTransactionId: String(registration.squareTransactionId || ''),
+        status: 'Refunded',
+        updatedMembershipSnapshot: {
+          membershipStatus: previous.membershipStatus || 'Unknown',
+          profileStatus: profile.status || 'Active',
+          userId: profile.userId || profileId
+        },
+        updatedRegistrationSnapshot: {}
+      });
+
+      applyMemberDirectorySync(
+        db,
+        transaction,
+        profileId,
+        { ...profile, ...previous },
+        now
+      );
+
+      return { profileId, reverted: true, restoredTo: previous.membershipStatus || null };
+    });
+  } catch (error) {
+    console.error('Could not revert the refunded membership', registrationId, error);
+
+    return { reverted: false, reason: error.message || 'The membership could not be reverted.' };
   }
 }
