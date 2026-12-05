@@ -50,6 +50,19 @@ const MEMBERSHIP_PAYMENT_METHODS = ['Cash', 'Check', 'Comped'];
 // Only Cash, Check and Comped are things an admin does by hand; 'Online' is
 // written by the server when dues are paid by card, and it has to be
 // selectable or the select cannot display it.
+// The year the dues on this profile bought, with whether that is still
+// current - the number alone reads wrong in both directions, since dues paid
+// from 1 October buy the FOLLOWING year.
+function formatMembershipYearPaid(user) {
+  const paidFor = Number(user?.membershipYearPaid);
+
+  if (!Number.isInteger(paidFor)) {
+    return 'Not recorded';
+  }
+
+  return membershipDuesAreCurrent(user) ? `${paidFor} (current)` : `${paidFor} (not current)`;
+}
+
 function getMembershipPaymentMethods(current) {
   const stored = String(current || '').trim();
 
@@ -1208,6 +1221,19 @@ function UserControlPanel({
                               ))}
                             </select>
                           </label>
+                          {/* Read-only, and deliberately so: three things
+                              already write this field - the signup's card
+                              payment, a payment recorded in Payment Review,
+                              and saving a Paid status in the block below - and
+                              a box here would be a fourth writer able to
+                              disagree with all of them. It is shown because
+                              "is she paid up?" is a question about THIS field,
+                              and until now it appeared nowhere in User
+                              Controls at all. */}
+                          <span className="form-help">
+                            <strong>Membership Year:</strong>{' '}
+                            {formatMembershipYearPaid(user)}
+                          </span>
                           <label>
                             <span>Membership Review Note</span>
                             <textarea

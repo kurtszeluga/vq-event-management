@@ -129,3 +129,40 @@ describe('a membership with an ordinary method', () => {
     expect(options).toEqual(['Not recorded until paid', 'Cash', 'Check', 'Comped']);
   });
 });
+
+// Kurt, 2026-12-05: "i still don't see the membership year in the user
+// control edit card". It had been added to My Profile and to a registration's
+// details, but not to the admin's own editor - which is where "is she paid
+// up?" actually gets asked.
+//
+// Years are computed from the clock rather than hard-coded, so these keep
+// meaning the same thing after 1 January.
+const NEXT_YEAR = new Date().getFullYear() + 1;
+const LAST_YEAR = new Date().getFullYear() - 1;
+
+describe('the membership year', () => {
+  it('is shown, with whether the dues are still current', async () => {
+    listedUser = { ...CARD_PAID, membershipYearPaid: NEXT_YEAR };
+
+    await openEditForm();
+
+    expect(screen.getByText(`${NEXT_YEAR} (current)`)).toBeInTheDocument();
+  });
+
+  it('says so when the year has passed', async () => {
+    listedUser = { ...CARD_PAID, membershipYearPaid: LAST_YEAR };
+
+    await openEditForm();
+
+    expect(screen.getByText(`${LAST_YEAR} (not current)`)).toBeInTheDocument();
+  });
+
+  it('reads "Not recorded" rather than blank when nothing is stored', async () => {
+    listedUser = { ...CARD_PAID };
+    delete listedUser.membershipYearPaid;
+
+    await openEditForm();
+
+    expect(screen.getByText('Not recorded')).toBeInTheDocument();
+  });
+});
