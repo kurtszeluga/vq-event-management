@@ -1439,6 +1439,19 @@ function RegistrationPanel({
             </div>
             <div className="registration-edit-section">
               <h3>Payment History</h3>
+              {/* Which year these dues bought, said on the card where an admin
+                  is editing the payment itself. The Details view says it too,
+                  but that is a different panel - and when you are changing a
+                  payment to Refunded, the year it covers is exactly the thing
+                  you want in front of you. Same wording as the signup form, so
+                  the admin and the member read the same sentence. */}
+              {isMembershipEvent({ eventType: selectedRegistration?.eventType })
+                && selectedEventGroup?.event?.membershipYear ? (
+                  <p className="form-help">
+                    These dues cover Guild membership for{' '}
+                    {selectedEventGroup.event.membershipYear}.
+                  </p>
+                ) : null}
               <PaymentHistoryList payments={selectedPaymentHistory} />
             </div>
             {paymentEditError ? (
