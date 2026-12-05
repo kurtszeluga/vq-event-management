@@ -1785,6 +1785,14 @@ function UserTable({
                           <strong>Membership Status</strong>
                           {displayMembership}
                         </span>
+                        {/* Beside the status it qualifies. The status says
+                            whether somebody is a member; this says which year
+                            they are paid through, and from 1 January those two
+                            stop agreeing for anybody who has not renewed. */}
+                        <span>
+                          <strong>Membership Year</strong>
+                          {formatMembershipYearPaid(user)}
+                        </span>
                         <span>
                           <strong>Current Membership Payment</strong>
                           {currentMembershipPayment.status || 'Pending'}

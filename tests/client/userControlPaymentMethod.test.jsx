@@ -166,3 +166,39 @@ describe('the membership year', () => {
     expect(screen.getByText('Not recorded')).toBeInTheDocument();
   });
 });
+
+// The Details view is a different block from the edit form, and the year was
+// only added to the latter - so a screenshot of a refunded member on
+// 2026-12-05 showed Membership Status and three payment fields with no year
+// anywhere. Both views now carry it.
+describe('the membership year in the details view', () => {
+  async function openDetails() {
+    const user = userEvent.setup();
+
+    render(
+      <UserControlPanel
+        canManageAdminUsers
+        currentUserProfile={{ id: 'super-1', role: 'Super User', status: 'Active', userId: 'super-1' }}
+      />
+    );
+    await user.click(await screen.findByRole('button', { name: /details/i }));
+  }
+
+  it('sits beside the status it qualifies', async () => {
+    listedUser = { ...CARD_PAID, membershipYearPaid: NEXT_YEAR };
+
+    await openDetails();
+
+    expect(screen.getByText('Membership Year')).toBeInTheDocument();
+    expect(screen.getByText(`${NEXT_YEAR} (current)`)).toBeInTheDocument();
+  });
+
+  it('reads "Not recorded" for a profile that has never paid dues', async () => {
+    listedUser = { ...CARD_PAID };
+    delete listedUser.membershipYearPaid;
+
+    await openDetails();
+
+    expect(screen.getByText('Not recorded')).toBeInTheDocument();
+  });
+});
