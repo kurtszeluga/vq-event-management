@@ -31,6 +31,7 @@ import {
   verificationSecretsMatch
 } from './_lib/registration-verification.js';
 import { applyMemberDirectorySync } from './_lib/member-directory-profile.js';
+import { isServiceAccount } from '../shared/profileTags.js';
 import {
   describePossibleMemberRecords,
   findPossibleMemberRecords
@@ -1742,6 +1743,21 @@ export function validateRegistrationEligibility(
 
   if (profile && profileStatus !== 'Active' && !reactivateProfile) {
     throw httpError(400, 'Please confirm whether you want to reactivate the matched profile.');
+  }
+
+  // A role mailbox is not an attendee. programs@ and workshops@ exist so a
+  // coordinator can record OTHER people's signups through the system, which
+  // keeps the seat count and the payment total right - registering the mailbox
+  // itself would take a seat and raise a charge against an account nobody
+  // attends as.
+  //
+  // This looks at who is being registered, never at who is doing the
+  // registering: an admin-authorized request carries the actor's identity
+  // separately (see authorizeAdminRegistrationRequest), so a service account
+  // signing a walk-in up is unaffected. It also blocks the reverse - nobody
+  // can be signed up AS the mailbox, by themselves or by an admin.
+  if (isServiceAccount(profile)) {
+    throw httpError(403, 'This is a Guild service account rather than a member profile, so it cannot be registered for an event. Use Register A Member to sign up the person attending.');
   }
 
   if (event.allowNonMemberRegistration && !profile) {

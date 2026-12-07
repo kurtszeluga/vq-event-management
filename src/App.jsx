@@ -6,6 +6,7 @@ import { useAuth } from './context/useAuth.js';
 import { ENVIRONMENT_LABEL } from './environment.js';
 import { subscribeToDirectorySettings } from './services/configurationService.js';
 import { getAccountDisplayName } from './utils/profileFormat.js';
+import { isServiceAccount } from '../shared/profileTags.js';
 import { APP_VERSION } from './version.js';
 
 function App() {
@@ -49,6 +50,10 @@ function App() {
       || hasPermission('manageWorkshops')
       || hasPermission('manageMembershipStatus')
       || hasPermission('viewRegistrations'));
+  // A service account is a role mailbox, not a person: it never registers for
+  // anything, so this link only ever led to an empty table. Blocked on the
+  // server too - see validateRegistrationEligibility in api/create-registration.js.
+  const isRoleMailbox = isServiceAccount(userProfile);
   const showMemberDirectoryLink =
     currentUser
     && directoryEnabled
@@ -77,7 +82,7 @@ function App() {
     { to: '/events', label: 'Programs/Activities Signup', visible: showAdminSignupLink },
     { to: '/business-listings', label: 'Business Listings', visible: true },
     { to: '/for-sale', label: 'For Sale', visible: true },
-    { to: '/my-registrations', label: 'My Registrations', visible: Boolean(currentUser) },
+    { to: '/my-registrations', label: 'My Registrations', visible: Boolean(currentUser) && !isRoleMailbox },
     { to: '/member-directory', label: 'Member Directory', visible: showMemberDirectoryLink },
     // Last in the list on purpose, so it sits at the right-hand end of the nav
     // row. `emphasised` sets it a step larger and heavier than its neighbours
@@ -216,7 +221,7 @@ function App() {
         onClose={closeNavSheet}
         onSignOut={logOut}
       />
-      {location.pathname === '/' ? <HomeHero currentUser={currentUser} /> : null}
+      {location.pathname === '/' ? <HomeHero currentUser={currentUser} showMyRegistrations={!isRoleMailbox} /> : null}
       <main className="page-content">
         <Outlet />
       </main>

@@ -12,6 +12,7 @@ import UserControlPanel from '../components/admin/UserControlPanel.jsx';
 import { useAuth } from '../context/useAuth.js';
 import { EVENT_TYPES, PROGRAM_EVENT_TYPES } from '../data/eventOptions.js';
 import { getManageableEventTypes } from '../../shared/eventTypes.js';
+import { isServiceAccount } from '../../shared/profileTags.js';
 import { archiveEvent, reactivateEvent, subscribeToAdminEvents } from '../services/eventService.js';
 import {
   loadPublicRegistrationCounts,
@@ -141,6 +142,12 @@ function AdminDashboardPage() {
   // without the permission, so the admin's event list vanished and no panel
   // replaced it. Hiding the control is the honest answer - User Controls now
   // says so when the box is ticked on its own.
+  // A service account - programs@, workshops@ - is a role mailbox rather than a
+  // person. It records other people's walk-in signups so the seat count and
+  // the payment total stay right, and never attends one itself, so it gets
+  // Register A Member and no Register Myself. The server refuses the
+  // registration either way (validateRegistrationEligibility).
+  const canRegisterSelf = !isServiceAccount(userProfile);
   const canRegisterOthers =
     canViewRegistrations && (isSuperUser || hasPermission('registerOthers'));
   const canManageWaitlist = isSuperUser || hasPermission('manageWaitlist');
@@ -492,6 +499,10 @@ function AdminDashboardPage() {
   // It also reaches an admin whose own profile the member search cannot see -
   // that list only includes admin profiles for a Super User.
   function handleRegisterSelfForEvent(eventId) {
+    if (!canRegisterSelf) {
+      return;
+    }
+
     setRegistrationsJump({
       eventId,
       openRegisterMember: true,
@@ -684,6 +695,7 @@ function AdminDashboardPage() {
             </div>
             <EventList
               canRegisterOthers={canRegisterOthers}
+              canRegisterSelf={canRegisterSelf}
               canViewRegistrations={canViewRegistrations}
               events={events}
               registrationCounts={eventRegistrationCounts}

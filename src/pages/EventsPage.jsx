@@ -26,6 +26,7 @@ import { getRegistrationAvailability } from '../utils/registrationAvailability.j
 import { subscribeToDirectorySettings } from '../services/configurationService.js';
 import { subscribeToEventRegistrantNames } from '../services/eventRegistrantNames.js';
 import { useAuth } from '../context/useAuth.js';
+import { isServiceAccount } from '../../shared/profileTags.js';
 import { openManagedPopup } from '../utils/popupWindow.js';
 import { listEventDocuments } from '../../shared/eventDocuments.js';
 import { getEventCostOn } from '../../shared/membershipDues.js';
@@ -335,6 +336,12 @@ function EventsPage() {
   // only offered to someone whose read would actually be allowed.
   const canSeeRegistrants = userProfile?.status === 'Active'
     && userProfile?.membershipStatus === 'Active';
+  // A role mailbox browses this list to check an event, never to sign itself
+  // up - the coordinators record walk-ins through Register A Member on the
+  // admin card, which is what keeps the seat count and the payment total
+  // right. The server refuses the registration either way; this is here so
+  // there is no button that opens a form ending in a refusal.
+  const isRoleMailbox = isServiceAccount(userProfile);
 
   useEffect(() => {
     const unsubscribe = subscribeToPublishedEvents(
@@ -833,7 +840,7 @@ function EventsPage() {
                     Print the {getEventTypeLabel(event)}
                   </button>
                 ) : null}
-                {externalRegistrationUrl ? (
+                {isRoleMailbox ? null : externalRegistrationUrl ? (
                   <a
                     className="button-link public-event-register-action"
                     href={externalRegistrationUrl}

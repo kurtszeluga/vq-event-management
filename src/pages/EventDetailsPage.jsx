@@ -6,6 +6,7 @@ import { getEvent } from '../services/eventService.js';
 import { subscribeToDirectorySettings } from '../services/configurationService.js';
 import { subscribeToEventRegistrantNames } from '../services/eventRegistrantNames.js';
 import { useAuth } from '../context/useAuth.js';
+import { isServiceAccount } from '../../shared/profileTags.js';
 import { loadPublicRegistrationCounts } from '../services/registrationService.js';
 import {
   formatCurrency,
@@ -42,6 +43,10 @@ function EventDetailsPage() {
   // anyone else, so asking is pointless as well as wrong.
   const canSeeRegistrants = userProfile?.status === 'Active'
     && userProfile?.membershipStatus === 'Active';
+  // A role mailbox cannot be registered for anything - the server refuses it -
+  // so neither Register control is offered to one. See App.jsx's isRoleMailbox
+  // and validateRegistrationEligibility in api/create-registration.js.
+  const isRoleMailbox = isServiceAccount(userProfile);
   const registrationStartDate = getRegistrationStartDate(event);
   const registrationEndDate = getRegistrationEndDate(event);
 
@@ -270,7 +275,7 @@ function EventDetailsPage() {
                 Return To My Registrations
               </button>
             ) : null}
-            {externalRegistrationUrl && !alreadyRegisteredView ? (
+            {externalRegistrationUrl && !alreadyRegisteredView && !isRoleMailbox ? (
               // rel is not optional: the URL is admin-entered and points
               // off-site, so the opened page must not get a handle on this one.
               <a
@@ -282,7 +287,8 @@ function EventDetailsPage() {
                 Register
               </a>
             ) : null}
-            {!externalRegistrationUrl && isRegistrationWindowOpen(event) && !alreadyRegisteredView ? (
+            {!externalRegistrationUrl && isRegistrationWindowOpen(event)
+              && !alreadyRegisteredView && !isRoleMailbox ? (
               <Link className="button-link" to={`/register?eventId=${event.id}`}>
                 {availability.isFull ? 'Join Waitlist' : 'Register'}
               </Link>

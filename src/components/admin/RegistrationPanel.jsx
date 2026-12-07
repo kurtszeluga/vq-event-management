@@ -28,6 +28,7 @@ import { hasOutstandingWaitlistOffer, holdsSeat, isPaymentPending } from '../../
 import { getTotalPaidAmount } from '../../utils/registrationFinancials.js';
 import { UNLISTED_EVENT_TYPES } from '../../data/eventOptions.js';
 import { isMembershipEvent } from '../../../shared/membershipDues.js';
+import { isServiceAccount } from '../../../shared/profileTags.js';
 import {
   getRegistrationWindowState,
   isRegistrationWindowOpen,
@@ -279,7 +280,13 @@ function RegistrationPanel({
   // User - a plain admin could not find themselves there at all. Set both by
   // the Events/Activities shortcut and by this module's own Register Myself
   // buttons, so the two behave identically.
-  const registerSelfProfile = registerSelfMode ? currentUserProfile : null;
+  // A service account is a role mailbox rather than a person: it records other
+  // people's walk-in signups and never attends one, so it gets Register A
+  // Member without Register Myself. The server refuses to register it either
+  // way - see validateRegistrationEligibility in api/create-registration.js -
+  // so this is about not offering a control that ends in a refusal.
+  const canRegisterSelf = !isServiceAccount(currentUserProfile);
+  const registerSelfProfile = registerSelfMode && canRegisterSelf ? currentUserProfile : null;
 
   const eventMap = useMemo(
     () => new Map(events.map((event) => [event.id, event])),
@@ -976,7 +983,7 @@ function RegistrationPanel({
                       {isWaitlistOnlyEvent(group) ? 'Waitlist A Member' : 'Register A Member'}
                     </button>
                   ) : null}
-                  {canRegisterOthers && group.event && !isUnlistedSignup(group) ? (
+                  {canRegisterOthers && canRegisterSelf && group.event && !isUnlistedSignup(group) ? (
                     <button
                       className="button-link button-reset secondary-action compact-action"
                       type="button"
@@ -1281,7 +1288,7 @@ function RegistrationPanel({
                     {isWaitlistOnlyEvent(group) ? 'Waitlist A Member' : 'Register A Member'}
                   </button>
                 ) : null}
-                {canRegisterOthers && group.event && !isUnlistedSignup(group) ? (
+                {canRegisterOthers && canRegisterSelf && group.event && !isUnlistedSignup(group) ? (
                   <button
                     className="button-link button-reset secondary-action"
                     type="button"

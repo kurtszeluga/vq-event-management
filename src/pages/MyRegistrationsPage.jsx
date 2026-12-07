@@ -8,6 +8,7 @@ import {
   subscribeToUserRegistrations
 } from '../services/registrationService.js';
 import { isMembershipEvent } from '../../shared/membershipDues.js';
+import { isServiceAccount } from '../../shared/profileTags.js';
 import {
   formatEventDate,
   formatRegistrationDateRange,
@@ -17,7 +18,7 @@ import {
 } from '../utils/eventFormat.js';
 
 function MyRegistrationsPage() {
-  const { currentUser, loading } = useAuth();
+  const { currentUser, loading, userProfile } = useAuth();
   const [events, setEvents] = useState([]);
   const [eventsError, setEventsError] = useState('');
   const [loadingRecords, setLoadingRecords] = useState(true);
@@ -106,6 +107,30 @@ function MyRegistrationsPage() {
 
   if (!currentUser) {
     return <Navigate to="/login" state={{ from: { pathname: '/my-registrations' } }} replace />;
+  }
+
+  // The nav link is hidden for a service account, so this is a bookmark or a
+  // pasted address. It says why rather than showing an empty table: a role
+  // mailbox cannot be registered for anything (see
+  // validateRegistrationEligibility in api/create-registration.js), so there
+  // is nothing here and never will be.
+  if (isServiceAccount(userProfile)) {
+    return (
+      <section>
+        <PageHeader
+          eyebrow="My Account"
+          title="Service Account"
+          description="This is a Guild service account rather than a member profile, so it has no registrations of its own."
+        />
+        <p className="form-help">
+          Registrations recorded on this account for other people are on the Admin
+          Dashboard, under the event they were taken for.
+        </p>
+        <Link className="button-link" to="/admin">
+          Admin Dashboard
+        </Link>
+      </section>
+    );
   }
 
   return (

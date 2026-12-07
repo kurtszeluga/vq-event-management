@@ -10,7 +10,9 @@ import { Link } from 'react-router-dom';
 // The photograph is deliberately unscrimmed. The band and the image are the
 // same temperature, so they sit together without one being tinted to match the
 // other - laying teal over a warm photograph is what turns the quilts grey.
-function HomeHero({ currentUser }) {
+// showMyRegistrations is separate from currentUser because a service account
+// is signed in but has no registrations of its own - see App.jsx.
+function HomeHero({ currentUser, showMyRegistrations = true }) {
   return (
     <section aria-labelledby="home-hero-title" className="home-hero">
       <div className="home-hero-inner">
@@ -26,9 +28,11 @@ function HomeHero({ currentUser }) {
               Browse activities
             </Link>
             {currentUser ? (
-              <Link className="button-link hero-ghost" to="/my-registrations">
-                My registrations
-              </Link>
+              showMyRegistrations ? (
+                <Link className="button-link hero-ghost" to="/my-registrations">
+                  My registrations
+                </Link>
+              ) : null
             ) : (
               <Link className="button-link hero-ghost" to="/login">
                 Sign in

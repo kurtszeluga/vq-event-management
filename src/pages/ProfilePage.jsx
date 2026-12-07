@@ -9,6 +9,7 @@ import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import { useAuth } from '../context/useAuth.js';
+import { isServiceAccount } from '../../shared/profileTags.js';
 import { USER_PERMISSION_OPTIONS, normalizePermissions } from '../data/userRoles.js';
 import { DEFAULT_US_STATE, US_STATES } from '../data/usStates.js';
 import { auth, db, firebaseConfigured } from '../lib/firebase.js';
@@ -503,9 +504,13 @@ function ProfilePage() {
                 >
                   Edit Profile
                 </button>
-                <Link className="button-link button-reset secondary-action" to="/my-registrations">
-                  My Registrations &amp; Payments
-                </Link>
+                {/* A role mailbox has no registrations or payments of its
+                    own - see App.jsx's isRoleMailbox. */}
+                {isServiceAccount(userProfile) ? null : (
+                  <Link className="button-link button-reset secondary-action" to="/my-registrations">
+                    My Registrations &amp; Payments
+                  </Link>
+                )}
               </div>
             </div>
           ) : (

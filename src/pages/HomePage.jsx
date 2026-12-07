@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/useAuth.js';
+import { isServiceAccount } from '../../shared/profileTags.js';
 import { subscribeToPublishedEvents } from '../services/eventService.js';
 import { subscribeToUserRegistrations } from '../services/registrationService.js';
 import { subscribeToUsers } from '../services/userService.js';
@@ -33,7 +34,9 @@ function isUpcoming(event, todayIso) {
 }
 
 function HomePage() {
-  const { currentUser, hasPermission, isSuperUser } = useAuth();
+  const { currentUser, hasPermission, isSuperUser, userProfile } = useAuth();
+  // A role mailbox has no registrations of its own - see App.jsx.
+  const isRoleMailbox = isServiceAccount(userProfile);
   const navigate = useNavigate();
   const canAddUsers = hasPermission('addUsers');
   const canReviewMemberships = isSuperUser || hasPermission('manageMembershipStatus');
@@ -285,7 +288,7 @@ function HomePage() {
             <ul className="home-side-links">
               <li><Link to="/business-listings">Business Listings</Link></li>
               <li><Link to="/for-sale">For Sale</Link></li>
-              {currentUser ? <li><Link to="/my-registrations">My Registrations</Link></li> : null}
+              {currentUser && !isRoleMailbox ? <li><Link to="/my-registrations">My Registrations</Link></li> : null}
             </ul>
           </section>
 

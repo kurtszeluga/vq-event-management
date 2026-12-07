@@ -35,6 +35,10 @@ const DEFAULT_TYPE_FILTERS = [
 
 function EventList({
   canRegisterOthers = false,
+  // A service account is a role mailbox, not a person: it records other
+  // people's signups and never attends, so it gets Register A Member without
+  // Register Myself. Defaults true so every other caller is unchanged.
+  canRegisterSelf = true,
   canViewRegistrations = false,
   events,
   loading,
@@ -533,7 +537,7 @@ function EventList({
                   that only for an admin-authorized request. Without the handler
                   (or the permission behind it) it stays the member-facing page,
                   which is the right fallback rather than a dead control. */}
-              {unlistedTypes.has(event.eventType) ? null : (
+              {unlistedTypes.has(event.eventType) || !canRegisterSelf ? null : (
               canRegisterOthers && onRegisterSelf ? (
                 <button
                   className="button-link button-reset secondary-action"

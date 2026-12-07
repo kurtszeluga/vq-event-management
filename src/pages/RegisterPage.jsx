@@ -7,6 +7,7 @@ import SeatHoldStatus from '../components/SeatHoldStatus.jsx';
 import { signInWithCustomToken } from 'firebase/auth';
 import { auth } from '../lib/firebase.js';
 import { useAuth } from '../context/useAuth.js';
+import { isServiceAccount } from '../../shared/profileTags.js';
 import { US_STATES } from '../data/usStates.js';
 import { useEventRegistration } from '../hooks/useEventRegistration.js';
 import { useHoldAppUpdates } from '../hooks/useHoldAppUpdates.js';
@@ -752,6 +753,32 @@ function RegisterPage() {
               ? 'You can close this window, or use the signup link again if you would like to start over.'
               : 'You can close this window, or use the registration link again if you would like to start over.'}
         </p>
+      </section>
+    );
+  }
+
+  // A role mailbox signed in on this page. programs@ and workshops@ exist so a
+  // coordinator can put OTHER people's walk-in signups through the system; the
+  // mailbox itself never attends, and the server refuses to register it (see
+  // validateRegistrationEligibility in api/create-registration.js). The
+  // controls that lead here are hidden from a service account, so reaching this
+  // means a bookmarked or pasted link - it gets the reason and the right route
+  // rather than a form that fails on submit.
+  if (isServiceAccount(userProfile)) {
+    return (
+      <section>
+        <PageHeader
+          eyebrow="Registration"
+          title="Service Account"
+          description="This is a Guild service account rather than a member profile, so it cannot be registered for an event."
+        />
+        <p className="form-help">
+          To sign up the person attending, open the event on the Admin Dashboard and
+          use Register A Member.
+        </p>
+        <Link className="button-link" to="/admin">
+          Admin Dashboard
+        </Link>
       </section>
     );
   }
