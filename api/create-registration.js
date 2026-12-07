@@ -12,7 +12,10 @@ import {
 } from '../shared/membershipQuestions.js';
 import { getRequireMembershipCheck } from './_lib/membership-settings.js';
 import { syncEventRegistrantNames } from './_lib/event-registrant-names.js';
-import { syncEventRegistrationSheet } from './_lib/event-registration-sheet.js';
+import {
+  getManualSignupCount,
+  syncEventRegistrationSheet
+} from './_lib/event-registration-sheet.js';
 import {
   activatePaidMembership,
   revertRefundedMembership
@@ -892,6 +895,11 @@ async function createRegistration(db, payload, authorization) {
     ? db.collection('registrationAttempts').doc(payload.idempotencyKey)
     : null;
   const requireMembershipCheck = await getRequireMembershipCheck(db);
+  // Outside the transaction on purpose: this is an HTTP call to Google, and a
+  // transaction that retries would make it again. It is read here rather than
+  // taken from the last sync so the seats a coordinator has filled by hand are
+  // counted as they stand at this moment - see getManualSignupCount.
+  const manualSeatCount = await getManualSignupCount(db, payload.eventId);
 
   const result = await db.runTransaction(async (transaction) => {
     const existingAttempt = attemptRef
@@ -1009,7 +1017,12 @@ async function createRegistration(db, payload, authorization) {
       Date.now(),
       matchedReservation?.id || payload.paymentReservationId
     );
-    const hasCapacity = hasAvailableSeat({ activeReservationCount, activeSeatCount, event });
+    const hasCapacity = hasAvailableSeat({
+      activeReservationCount,
+      activeSeatCount,
+      event,
+      manualSeatCount
+    });
     // Refused rather than queued. A Waitlisted row on an event with no
     // waitlist is a promise nothing in the app will keep: no offer is ever
     // made against it, so the member waits for a call that cannot come.
@@ -1450,6 +1463,11 @@ async function beginSquarePaymentReservation(db, payload, authorization) {
   const now = Date.now();
   const expiresAtMillis = now + PAYMENT_RESERVATION_EXPIRATION_MS;
   const requireMembershipCheck = await getRequireMembershipCheck(db);
+  // As in createRegistration: read before the transaction, never inside it.
+  // The card form is only offered once a seat is held, so an event the
+  // coordinator has filled by hand has to be refused here too - otherwise a
+  // member reaches Square for a seat that does not exist.
+  const manualSeatCount = await getManualSignupCount(db, payload.eventId);
 
   return db.runTransaction(async (transaction) => {
     if (authorization.kind === 'email-code') {
@@ -1528,7 +1546,12 @@ async function beginSquarePaymentReservation(db, payload, authorization) {
       now,
       reservationRef.id
     );
-    const seatsAvailable = hasAvailableSeat({ activeReservationCount, activeSeatCount, event });
+    const seatsAvailable = hasAvailableSeat({
+      activeReservationCount,
+      activeSeatCount,
+      event,
+      manualSeatCount
+    });
 
     if (!seatsAvailable) {
       // The browser asks for a hold before showing the card form, so this is

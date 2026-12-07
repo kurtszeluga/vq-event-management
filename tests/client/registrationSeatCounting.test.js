@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { holdsSeat } from '../../src/utils/registrationEligibility.js';
-import { isEventFullForSeats } from '../../src/utils/registrationAvailability.js';
+import {
+  getRegistrationAvailability,
+  isEventFullForSeats
+} from '../../src/utils/registrationAvailability.js';
 
 const FUTURE = new Date(Date.now() + 60_000).toISOString();
 const PAST = new Date(Date.now() - 60_000).toISOString();
@@ -53,5 +56,31 @@ describe('isEventFullForSeats', () => {
   it('treats an unset capacity as not full', () => {
     expect(isEventFullForSeats({ capacity: 0 }, 5)).toBe(false);
     expect(isEventFullForSeats({}, 5)).toBe(false);
+  });
+});
+
+describe('getRegistrationAvailability with hand-entered sheet signups', () => {
+  const EVENT = { capacity: 20, capacityUnlimited: false, waitlistEnabled: true };
+
+  it('counts signups typed into the sheet as seats taken', () => {
+    expect(getRegistrationAvailability(EVENT, { manualSignups: 18, registered: 2 })).toEqual({
+      isFull: true,
+      label: 'Full - waitlist available',
+      tone: 'waitlist'
+    });
+  });
+
+  it('leaves an event open while the sheet signups still fit', () => {
+    expect(getRegistrationAvailability(EVENT, { manualSignups: 8, registered: 2 }).isFull)
+      .toBe(false);
+  });
+
+  it('ignores them on an unlimited event', () => {
+    expect(
+      getRegistrationAvailability(
+        { capacityUnlimited: true },
+        { manualSignups: 50 }
+      ).isFull
+    ).toBe(false);
   });
 });

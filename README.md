@@ -172,6 +172,23 @@ Notes:
   deletes the note in it permanently — rebuilding restores the registration
   from Firestore, but there is no copy of the note to restore. Column headings
   in row 1 survive as long as row 1 does.
+- **Your rows take seats.** Every row you type into the sheet counts against
+  the event's capacity exactly as an online registration does, so an event with
+  twenty seats, two online sign-ups and eight of your rows has ten seats left
+  and stops taking them at twenty. Any row of yours counts: a name with nothing
+  beside it, somebody who later dropped out, a line of notes under the table.
+  Delete a row to give the seat back.
+
+  The seat is refused by reading the sheet at the moment somebody tries to
+  register, so a row you type is honoured straight away. The **numbers shown on
+  the website and in the admin lists** are a different matter: they come from
+  the figure recorded at the last sync, which moves on the next registration,
+  cancellation or payment for that event, or when somebody presses Update
+  Sheet. So a row typed at the door can take a few minutes to show up as a
+  filled seat on the guild site — it cannot be given away in the meantime.
+
+  Turning Google Sheets off in Setup / System Config stops this as well. There
+  is no separate switch.
 - A walk-in who later registers online will appear twice, once as your row and
   once as theirs. Delete your row when that happens.
 - Cancelled and waitlisted registrants stay in the sheet with their status, so a

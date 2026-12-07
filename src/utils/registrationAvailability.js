@@ -42,9 +42,16 @@ export function getRegistrationAvailability(event, counts = {}) {
     };
   }
 
+  // manualSignups is the rows a coordinator typed into the event's Google
+  // Sheet for people who signed up at the door. They hold seats exactly as a
+  // registration does - see hasAvailableSeat in
+  // api/_lib/registration-capacity.js, which is what actually refuses the
+  // seat. The figure comes from the counts API and is as fresh as the last
+  // sheet sync, so a card can lag a hand-typed row by a little.
   const registeredCount = Number(counts.registered || 0)
     + Number(counts.pendingPayment || 0)
-    + Number(counts.held || 0);
+    + Number(counts.held || 0)
+    + Number(counts.manualSignups || 0);
 
   if (isEventFullForSeats(event, registeredCount)) {
     const pendingPaymentCount = Number(counts.pendingPayment || 0);

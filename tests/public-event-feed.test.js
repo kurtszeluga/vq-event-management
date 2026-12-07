@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { serializeEvent } from '../api/_lib/public-event-feed.js';
+import { loadRegistrationCounts, serializeEvent } from '../api/_lib/public-event-feed.js';
 
 const BASE_EVENT = {
   capacity: 20,
@@ -146,4 +146,91 @@ test('an event handed to the previous registration system still takes registrati
   );
 
   assert.equal(feedEvent.takesRegistrations, true);
+});
+
+test('hand-entered sheet signups fill an event on the public feed', () => {
+  // Two online registrations, eighteen people the coordinator wrote into the
+  // sheet at the door. The guild site has to read this as full, or it keeps
+  // selling the same twenty seats.
+  const feedEvent = serializeEvent(
+    { ...BASE_EVENT, registrationMode: 'now', waitlistEnabled: true },
+    'https://example.com',
+    { manualSignups: 18, registered: 2 }
+  );
+
+  assert.equal(feedEvent.registrationIsFull, true);
+  assert.equal(feedEvent.registrationAvailability, 'Full - waitlist available');
+  // Published separately from registeredCount so a card can explain itself.
+  assert.equal(feedEvent.manualSignupCount, 18);
+  assert.equal(feedEvent.registeredCount, 2);
+});
+
+test('an event with seats left after its sheet signups still reads as open', () => {
+  const feedEvent = serializeEvent(
+    { ...BASE_EVENT, registrationMode: 'now' },
+    'https://example.com',
+    { manualSignups: 8, registered: 2 }
+  );
+
+  assert.equal(feedEvent.registrationIsFull, false);
+  assert.equal(feedEvent.registrationAvailability, 'Seats available');
+  assert.equal(feedEvent.manualSignupCount, 8);
+});
+
+test('an event with no sheet signups reports a zero rather than nothing', () => {
+  const feedEvent = serializeEvent({ ...BASE_EVENT }, 'https://example.com');
+
+  assert.equal(feedEvent.manualSignupCount, 0);
+});
+
+// Enough of Firestore to exercise loadRegistrationCounts: two collection
+// reads and a getAll of the sheet link documents by id.
+function countsDb({ registrations = [], reservations = [], sheetLinks = {} } = {}) {
+  const snapshot = (rows) => ({ docs: rows.map((row) => ({ data: () => row })) });
+
+  return {
+    collection: (name) => ({
+      doc: (id) => ({ id, path: `${name}/${id}` }),
+      get: async () => snapshot(name === 'registrations' ? registrations : reservations)
+    }),
+    getAll: async (...refs) => refs.map((ref) => ({
+      data: () => sheetLinks[ref.id],
+      exists: Object.prototype.hasOwnProperty.call(sheetLinks, ref.id),
+      id: ref.id
+    }))
+  };
+}
+
+test('loadRegistrationCounts reports the hand-entered signups recorded for each event', async () => {
+  const counts = await loadRegistrationCounts(
+    countsDb({
+      registrations: [
+        { eventId: 'evt-1', status: 'Registered' },
+        { eventId: 'evt-1', status: 'Registered' },
+        { eventId: 'evt-2', status: 'Waitlisted' }
+      ],
+      sheetLinks: {
+        'evt-1': { manualRowCount: 8 },
+        // A sheet that has only ever held synced rows.
+        'evt-2': { manualRowCount: 0 }
+      }
+    }),
+    ['evt-1', 'evt-2', 'evt-3']
+  );
+
+  assert.equal(counts['evt-1'].manualSignups, 8);
+  assert.equal(counts['evt-1'].registered, 2);
+  assert.equal(counts['evt-2'].manualSignups, 0);
+  // No sheet document at all - an event whose sheet was never created.
+  assert.equal(counts['evt-3'].manualSignups, 0);
+});
+
+test('a nonsense manualRowCount cannot take seats away on the listing', async () => {
+  const counts = await loadRegistrationCounts(
+    countsDb({ sheetLinks: { 'evt-1': { manualRowCount: -4 }, 'evt-2': { manualRowCount: 'eight' } } }),
+    ['evt-1', 'evt-2']
+  );
+
+  assert.equal(counts['evt-1'].manualSignups, 0);
+  assert.equal(counts['evt-2'].manualSignups, 0);
 });

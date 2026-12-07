@@ -20,6 +20,7 @@ import {
   subscribeToRegistrations,
   updateRegistrationPayment
 } from '../../services/registrationService.js';
+import { subscribeToRegistrationSheetSignupCounts } from '../../services/eventRegistrationSheet.js';
 import { subscribeToUsers } from '../../services/userService.js';
 import { formatDateOnly, formatEventDate, formatTimeRange } from '../../utils/eventFormat.js';
 import { isEventFullForSeats } from '../../utils/registrationAvailability.js';
@@ -115,6 +116,7 @@ function RegistrationPanel({
   const [payments, setPayments] = useState([]);
   const [paymentSettings, setPaymentSettings] = useState(DEFAULT_PAYMENT_SETTINGS);
   const [registrations, setRegistrations] = useState([]);
+  const [sheetSignupsByEventId, setSheetSignupsByEventId] = useState({});
   const [registrationSortConfig, setRegistrationSortConfig] = useState({
     direction: 'desc',
     key: 'registeredDate'
@@ -216,12 +218,24 @@ function RegistrationPanel({
       },
       handleError
     );
+    // Deliberately NOT handleError, and deliberately not counted in
+    // pendingLoads: every other read here is something the panel is for,
+    // while this one only adds the door signups to the seat counts. A panel
+    // that will not load is a far bigger problem than a capacity figure that
+    // is short, so a failure here leaves the counts as they were.
+    const unsubscribeSheetSignups = subscribeToRegistrationSheetSignupCounts(
+      setSheetSignupsByEventId,
+      (snapshotError) => {
+        console.error('Could not read the hand-entered sheet signup counts', snapshotError);
+      }
+    );
 
     return () => {
       unsubscribeEvents();
       unsubscribePaymentSettings();
       unsubscribePayments();
       unsubscribeRegistrations();
+      unsubscribeSheetSignups();
       unsubscribeUsers();
     };
   }, [canManageEvents, isSuperUser]);
@@ -400,9 +414,15 @@ function RegistrationPanel({
         eventStatusFilter,
         yearFilter
       }))
-      .map(buildRegistrationGroup)
+      .map((scope) => buildRegistrationGroup(scope, sheetSignupsByEventId[scope.eventId]))
       .sort(compareRegistrationGroups),
-    [effectiveActivityFilter, eventStatusFilter, registrationScopes, yearFilter]
+    [
+      effectiveActivityFilter,
+      eventStatusFilter,
+      registrationScopes,
+      sheetSignupsByEventId,
+      yearFilter
+    ]
   );
   const yearOptions = useMemo(() => {
     const years = new Set();
@@ -452,9 +472,9 @@ function RegistrationPanel({
         eventId: selectedEventId,
         registrations: [],
         snapshot: {}
-      })
+      }, sheetSignupsByEventId[selectedEventId])
       : null;
-  }, [eventMap, groupedRegistrations, selectedEventId]);
+  }, [eventMap, groupedRegistrations, selectedEventId, sheetSignupsByEventId]);
   const selectedDisplayRegistrations = useMemo(
     () => sortRegistrationsForDisplay(
       combineRegistrationsByRegistrant(selectedEventGroup?.registrations || []),
@@ -889,7 +909,7 @@ function RegistrationPanel({
                       could say seats were open on an event that was refusing
                       registrations as full. */}
                   <span className={getStatPillClass(getCapacitySummaryCount(group.event, group.seatsTaken))}>
-                    {getCapacitySummary(group.event, group.seatsTaken)}
+                    {getCapacitySummary(group.event, group.seatsTaken, group.sheetSignups)}
                   </span>
                   <span className={getStatPillClass(group.counts.registered)}>
                     {group.counts.registered} Registered
@@ -924,6 +944,7 @@ function RegistrationPanel({
                     event={group.event}
                     registrationSnapshot={group.snapshot}
                     registeredCount={group.seatsTaken}
+                    sheetSignups={group.sheetSignups}
                     showCapacity={false}
                   />
                 </div>
@@ -996,6 +1017,7 @@ function RegistrationPanel({
                     event={group.event}
                     registrationSnapshot={group.snapshot}
                     registeredCount={group.seatsTaken}
+                    sheetSignups={group.sheetSignups}
                   />
                 </div>
               </div>
@@ -1601,8 +1623,20 @@ function DetailItem({ label, value }) {
   );
 }
 
-function EventInfoPills({ event, registrationSnapshot = {}, registeredCount = 0, showCapacity = true }) {
-  const infoItems = getEventInfoItems(event, registrationSnapshot, registeredCount, showCapacity);
+function EventInfoPills({
+  event,
+  registrationSnapshot = {},
+  registeredCount = 0,
+  sheetSignups = 0,
+  showCapacity = true
+}) {
+  const infoItems = getEventInfoItems(
+    event,
+    registrationSnapshot,
+    registeredCount,
+    showCapacity,
+    sheetSignups
+  );
 
   return (
     <dl className="registration-event-info">
@@ -1889,7 +1923,13 @@ function getAmountDue(registration) {
   return Number(registration.eventCost || 0) + Number(registration.eventServiceFee || 0);
 }
 
-export function getEventInfoItems(event, registrationSnapshot = {}, registeredCount = 0, showCapacity = true) {
+export function getEventInfoItems(
+  event,
+  registrationSnapshot = {},
+  registeredCount = 0,
+  showCapacity = true,
+  sheetSignups = 0
+) {
   const eventType = event?.eventType || registrationSnapshot.eventType || 'Event';
   const eventDate = event?.date || registrationSnapshot.eventDate || '';
   const location = event?.location || registrationSnapshot.eventLocation || registrationSnapshot.location || '';
@@ -1926,7 +1966,10 @@ export function getEventInfoItems(event, registrationSnapshot = {}, registeredCo
   // Shown as its own pill in the stats row instead - repeating it here (the
   // list card's only use of showCapacity={false}) was the literal duplicate.
   if (showCapacity) {
-    items.push({ label: 'Capacity', value: getCapacitySummary(event, registeredCount) });
+    items.push({
+      label: 'Capacity',
+      value: getCapacitySummary(event, registeredCount, sheetSignups)
+    });
   }
 
   return items;
@@ -2249,8 +2292,12 @@ function normalizePaymentMethod(method) {
 // Builds the card's own view of one event's registrations. Split out of the
 // grouping memo so the drilled-in view can build a group for an event with no
 // registrations at all, which that memo deliberately no longer produces.
-function buildRegistrationGroup(scope) {
+function buildRegistrationGroup(scope, sheetSignups = 0) {
   const eventRegistrations = scope.registrations || [];
+  // Signups the coordinator typed straight into the event's Google Sheet.
+  // Nothing in Firestore represents them, so they arrive separately - see
+  // subscribeToRegistrationSheetSignupCounts.
+  const manualSeats = Math.max(0, Math.trunc(Number(sheetSignups) || 0));
   // Per registration RECORD, not per registrant. The card's kicker already
   // reports both figures ("4 registrants (5 records)"), and combining first -
   // which is what these pills used to count - meant a member who cancelled and
@@ -2264,13 +2311,20 @@ function buildRegistrationGroup(scope) {
     displayRegistrationCount: displayRegistrations.length,
     event: scope.event || null,
     eventId: scope.eventId,
+    sheetSignups: manualSeats,
     // Counted off the raw records with holdsSeat rather than derived from
     // `counts` above, which deliberately double-counts a Registered cash/check
     // row (see reduceRegistrationCounts) and would report events full that are
     // not. Raw rather than combined, matching the server: it counts
     // registration documents, so two records for one person hold two seats
     // there and must here too.
-    seatsTaken: eventRegistrations.filter(holdsSeat).length,
+    //
+    // The sheet's own signups are added in, for the same reason the server
+    // adds them (hasAvailableSeat in api/_lib/registration-capacity.js): they
+    // are people in chairs. So this is seats taken, not records held - which
+    // is why the table below can show two rows under a card reading 10/20,
+    // and why getCapacitySummary says how many came from the sheet.
+    seatsTaken: eventRegistrations.filter(holdsSeat).length + manualSeats,
     rawRegistrationCount: eventRegistrations.length,
     snapshot: scope.snapshot || eventRegistrations[0] || {},
     // Copied before sorting: the scope's own array is memoized and shared with
@@ -2492,7 +2546,11 @@ function getRegistrationStatusPill(event) {
   return { className: 'status-pill warning', label: 'Registration Closed' };
 }
 
-function getCapacitySummary(event, registeredCount) {
+// sheetSignups is already part of registeredCount (see buildRegistrationGroup)
+// and is named here only to account for itself: without it the card reads
+// "10/20 filled" above a table of two rows, which looks like a fault rather
+// than like eight people who signed up at the door.
+function getCapacitySummary(event, registeredCount, sheetSignups = 0) {
   if (!event) {
     return 'Capacity unavailable';
   }
@@ -2507,13 +2565,15 @@ function getCapacitySummary(event, registeredCount) {
     return 'Capacity not set';
   }
 
+  const fromSheet = Math.max(0, Math.trunc(Number(sheetSignups) || 0));
+  const sheetNote = fromSheet ? `, ${fromSheet} from the sheet` : '';
   const remaining = capacity - registeredCount;
 
   if (remaining < 0) {
-    return `${registeredCount}/${capacity} filled (over by ${Math.abs(remaining)})`;
+    return `${registeredCount}/${capacity} filled (over by ${Math.abs(remaining)}${sheetNote})`;
   }
 
-  return `${registeredCount}/${capacity} filled (${remaining} open)`;
+  return `${registeredCount}/${capacity} filled (${remaining} open${sheetNote})`;
 }
 
 function getCapacitySummaryCount(event, registeredCount) {

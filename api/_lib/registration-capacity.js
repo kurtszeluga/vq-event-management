@@ -28,13 +28,26 @@ export function isSeatHoldingRegistration(registration = {}, now = Date.now()) {
 // Capacity of 0 with capacityUnlimited unset yields no available seat, so every
 // submission is waitlisted. Listing views treat 0 as "seats available" instead;
 // see the divergence noted in PROJECT_UPGRADE.md before changing this.
+//
+// manualSeatCount is the signups a coordinator typed straight into the event's
+// Google Sheet, for people who paid at the door or by post. Those are real
+// people in real chairs with nothing in Firestore to represent them, so
+// without this an event the coordinator considers full keeps selling seats
+// online. It is counted exactly like a registration: a held seat.
+//
+// Floored at 0 rather than trusted, because it arrives from a count of rows in
+// a spreadsheet somebody else is editing, and a negative would hand out seats
+// that are taken.
 export function hasAvailableSeat({
   event = {},
   activeSeatCount = 0,
-  activeReservationCount = 0
+  activeReservationCount = 0,
+  manualSeatCount = 0
 } = {}) {
+  const manualSeats = Math.max(0, Math.trunc(Number(manualSeatCount) || 0));
+
   return Boolean(event.capacityUnlimited)
-    || activeSeatCount + activeReservationCount < Number(event.capacity || 0);
+    || activeSeatCount + activeReservationCount + manualSeats < Number(event.capacity || 0);
 }
 
 // True when an event edit added seats - a larger capacity, or a switch to

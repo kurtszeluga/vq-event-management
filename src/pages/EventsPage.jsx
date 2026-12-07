@@ -866,7 +866,14 @@ function EventsPage() {
 // together now, but kept as separate groups since primary alone still drives
 // the availability pill in the card header above.
 function getEventRegistrationStats(event, counts = {}) {
-  const registered = Number(counts.registered || 0);
+  // Signups the coordinator typed into the event's sheet are shown as part of
+  // Registered rather than as a line of their own. A member has no use for the
+  // distinction between signing up here and signing up at the door, and a card
+  // reading "Registered 2" beside "Open Seats 10" of 20 reads as a fault in
+  // the page. The admin list keeps the two apart, where the difference is
+  // somebody's job - see EventList.jsx.
+  const manualSignups = Number(counts.manualSignups || 0);
+  const registered = Number(counts.registered || 0) + manualSignups;
   const pendingPayment = Number(counts.pendingPayment || 0);
   const waitlisted = Number(counts.waitlisted || 0);
 

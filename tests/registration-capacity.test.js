@@ -661,3 +661,37 @@ test('nothing is assumed when there is nothing to pay, or the flag is off', () =
   // Switched off is today's behaviour: the registration waits as Pending.
   assert.equal(getInitialPaymentStatus({ isPaidEvent: true }), 'Pending');
 });
+
+test('signups typed into the sheet by hand hold seats like registrations do', () => {
+  const event = { capacity: 10, capacityUnlimited: false };
+
+  // Two online, eight at the door: the event is full even though Firestore
+  // only knows about two of the ten people.
+  assert.equal(
+    hasAvailableSeat({ activeSeatCount: 2, event, manualSeatCount: 8 }),
+    false
+  );
+  assert.equal(
+    hasAvailableSeat({ activeSeatCount: 2, event, manualSeatCount: 7 }),
+    true
+  );
+  // The last seat, taken by hand while a card payment was being held.
+  assert.equal(
+    hasAvailableSeat({ activeReservationCount: 1, activeSeatCount: 8, event, manualSeatCount: 1 }),
+    false
+  );
+});
+
+test('an unlimited event is never filled by hand-entered signups, and a bad count cannot open seats', () => {
+  assert.equal(
+    hasAvailableSeat({ activeSeatCount: 0, event: { capacityUnlimited: true }, manualSeatCount: 500 }),
+    true
+  );
+
+  const full = { capacity: 4, capacityUnlimited: false };
+
+  // A negative or unparseable count must not subtract from the seats taken.
+  assert.equal(hasAvailableSeat({ activeSeatCount: 4, event: full, manualSeatCount: -4 }), false);
+  assert.equal(hasAvailableSeat({ activeSeatCount: 4, event: full, manualSeatCount: 'eight' }), false);
+  assert.equal(hasAvailableSeat({ activeSeatCount: 2, event: full, manualSeatCount: 1.8 }), true);
+});

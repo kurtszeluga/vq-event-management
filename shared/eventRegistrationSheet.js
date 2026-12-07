@@ -254,6 +254,27 @@ export function realignExistingGrid(existingValues = [], headers = REGISTRATION_
   ];
 }
 
+// How many signups a coordinator has typed into the sheet themselves, counted
+// off the sheet as it currently stands.
+//
+// ANY row of theirs counts, by decision rather than by accident: a row with a
+// name and nothing else, a row whose member later cancelled, a line of notes
+// they left under the table. The coordinator is the one keeping that part of
+// the grid, and a rule that counted only the rows this code judged complete
+// would open seats they believe are gone - which is the failure that costs a
+// member a chair at the event. Over-counting shows up as a seat that has to be
+// opened by hand; under-counting shows up on the day.
+//
+// Takes the WHOLE grid including the sheet's own header row, not just the data
+// rows, because partitionExistingGrid realigns against that header - a sheet
+// written before a column was added has Registration ID somewhere else, and
+// without the realignment every app row there reads as a hand-typed one.
+export function countManualSignupRows(existingValues = [], options = {}) {
+  const headers = options.headers || getRegistrationSheetHeaders(options.event);
+
+  return partitionExistingGrid(existingValues, { headers }).manualRows.length;
+}
+
 // Kept as its own export because the rule it encodes - "a blank Registration
 // ID means the row is the coordinator's" - is the one a coordinator is told
 // about, and is worth being able to read and test on its own.

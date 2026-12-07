@@ -629,6 +629,15 @@ function getEventRegistrationStats(event, counts = {}, totalPaid) {
   const registered = Number(counts.registered || 0);
   const pendingPayment = Number(counts.pendingPayment || 0);
   const waitlisted = Number(counts.waitlisted || 0);
+  // Rows a coordinator typed into the event's Google Sheet. Shown as their own
+  // stat, and only when there are any: an admin looking at two online
+  // registrations and no open seats needs to see where the other eight went.
+  // The member-facing list folds them into Registered instead - see
+  // EventsPage.jsx.
+  const sheetSignups = Number(counts.manualSignups || 0);
+  const sheetSignupStat = sheetSignups
+    ? [{ label: 'Sheet Signups', value: String(sheetSignups), tone: 'active' }]
+    : [];
   // Admin-only figure (the caller only ever passes it when the signed-in
   // admin has viewRegistrations - see AdminDashboardPage.jsx) so it never
   // appears on any public-facing event list.
@@ -640,6 +649,7 @@ function getEventRegistrationStats(event, counts = {}, totalPaid) {
     return [
       { label: 'Capacity', value: 'Unlimited' },
       { label: 'Registered', value: String(registered), tone: registered ? 'active' : '' },
+      ...sheetSignupStat,
       { label: 'Pending Payment', value: String(pendingPayment), tone: pendingPayment ? 'waitlist' : '' },
       { label: 'Waitlisted', value: String(waitlisted), tone: waitlisted ? 'waitlist' : '' },
       { label: 'Open Seats', value: 'Unlimited', tone: 'open' },
@@ -649,11 +659,14 @@ function getEventRegistrationStats(event, counts = {}, totalPaid) {
 
   const capacity = Number(event.capacity || 0);
   const held = Number(counts.held || 0);
-  const openSeats = capacity ? Math.max(capacity - registered - pendingPayment - held, 0) : null;
+  const openSeats = capacity
+    ? Math.max(capacity - registered - pendingPayment - held - sheetSignups, 0)
+    : null;
 
   return [
     { label: 'Capacity', value: capacity ? String(capacity) : 'Not Set' },
     { label: 'Registered', value: String(registered), tone: registered ? 'active' : '' },
+    ...sheetSignupStat,
     { label: 'Pending Payment', value: String(pendingPayment), tone: pendingPayment ? 'waitlist' : '' },
     { label: 'Waitlisted', value: String(waitlisted), tone: waitlisted ? 'waitlist' : '' },
     {

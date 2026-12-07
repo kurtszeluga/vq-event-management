@@ -69,6 +69,14 @@ vi.mock('../../src/services/configurationService.js', () => ({
   }
 }));
 
+vi.mock('../../src/services/eventRegistrationSheet.js', () => ({
+  getEventRegistrationSheet: async () => null,
+  subscribeToRegistrationSheetSignupCounts: (onNext) => {
+    onNext({});
+    return () => {};
+  }
+}));
+
 const { default: RegistrationPanel } = await import('../../src/components/admin/RegistrationPanel.jsx');
 
 afterEach(cleanup);

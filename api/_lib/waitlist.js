@@ -6,6 +6,7 @@ import {
   verificationSecretsMatch
 } from './registration-verification.js';
 import { hasAvailableSeat, isSeatHoldingRegistration } from './registration-capacity.js';
+import { getManualSignupCount } from './event-registration-sheet.js';
 import { isWaitlistEnabled } from '../../shared/registrationWindow.js';
 
 // One day, on request, down from three.
@@ -109,8 +110,13 @@ export async function createNextWaitlistOffer(db, event, {
   const activeSeatCount = allRegistrationsSnapshot.docs
     .map((docSnapshot) => docSnapshot.data())
     .filter((registration) => isSeatHoldingRegistration(registration, now)).length;
+  // The signups the coordinator typed into the sheet hold their seats here
+  // too. Without this the sweep offers a seat that a walk-in is already
+  // sitting in, and the offer email is the worst place to get that wrong: it
+  // names one person and gives them a day to claim something that is gone.
+  const manualSeatCount = await getManualSignupCount(db, event.id);
 
-  if (!hasAvailableSeat({ activeSeatCount, event })) {
+  if (!hasAvailableSeat({ activeSeatCount, event, manualSeatCount })) {
     return null;
   }
 

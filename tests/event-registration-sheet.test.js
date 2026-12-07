@@ -20,11 +20,13 @@ import {
 } from '../api/_lib/google-sheets.js';
 import {
   attachMembershipAddresses,
+  getManualSignupCount,
   nextAvailableTabTitle,
   resolveRegistrationSheetSettings,
   resolveRegistrationTab,
   writeRegistrationGrid
 } from '../api/_lib/event-registration-sheet.js';
+import { countManualSignupRows } from '../shared/eventRegistrationSheet.js';
 
 const COLUMN = REGISTRATION_SHEET_HEADERS.reduce((map, header, index) => ({
   ...map,
@@ -995,4 +997,139 @@ test('a failed profile read is not swallowed', async () => {
     attachMembershipAddresses(db, { eventType: 'Membership' }, [registration({ userId: 'user-1' })]),
     /Firestore is unavailable/
   );
+});
+
+// A grid as the sheet holds it: the header row, then whatever is below it.
+function sheetGrid(...dataRows) {
+  return [REGISTRATION_SHEET_HEADERS, ...dataRows];
+}
+
+function manualRow(name, overrides = {}) {
+  const row = new Array(REGISTRATION_SHEET_COLUMN_COUNT).fill('');
+
+  row[COLUMN.Name] = name;
+  Object.entries(overrides).forEach(([header, value]) => {
+    row[COLUMN[header]] = value;
+  });
+
+  return row;
+}
+
+test('countManualSignupRows counts every row the coordinator typed, however sparse', () => {
+  const grid = sheetGrid(
+    buildRegistrationSheetRow(registration({ registrationId: 'reg-1' })),
+    manualRow('BJ Pierce', { Notes: 'ck#4863', 'Payment Status': 'Paid' }),
+    // A name and nothing else - the commonest door signup.
+    manualRow('Ginger Dalbo'),
+    // No name at all, just a note the coordinator left on the row. Still a
+    // row of theirs, and still counted: see countManualSignupRows.
+    manualRow('', { Notes: 'Marilynn is bringing a friend' })
+  );
+
+  assert.equal(countManualSignupRows(grid), 3);
+  // The synced row is the app's and is never counted as a signup twice.
+  assert.equal(countManualSignupRows(sheetGrid(
+    buildRegistrationSheetRow(registration({ registrationId: 'reg-1' }))
+  )), 0);
+  assert.equal(countManualSignupRows(sheetGrid()), 0);
+  assert.equal(countManualSignupRows([]), 0);
+});
+
+test('countManualSignupRows reads a sheet written with an older set of columns', () => {
+  // Registration ID one column to the left of where it lives today. Without
+  // the realignment every row here reads as hand-entered, and an event with
+  // two online registrations would be reported as having four door signups.
+  const oldHeaders = REGISTRATION_SHEET_HEADERS.filter((header) => header !== 'Phone');
+  const idIndex = oldHeaders.indexOf('Registration ID');
+  const oldRow = (name, registrationId) => {
+    const row = new Array(oldHeaders.length).fill('');
+
+    row[0] = name;
+    row[idIndex] = registrationId;
+
+    return row;
+  };
+
+  const count = countManualSignupRows([
+    oldHeaders,
+    oldRow('Ada Lovelace', 'reg-1'),
+    oldRow('Grace Hopper', 'reg-2'),
+    oldRow('BJ Pierce', '')
+  ]);
+
+  assert.equal(count, 1);
+});
+
+function sheetCountDb({ enabled = true, link = null, event = {} } = {}) {
+  return {
+    collection: (name) => ({
+      doc: () => ({
+        get: async () => {
+          if (name === 'appSettings') {
+            return {
+              data: () => ({ driveFolderId: 'folder-1', enableRegistrationSheets: enabled }),
+              exists: true
+            };
+          }
+
+          if (name === 'eventRegistrationSheets') {
+            return { data: () => link, exists: Boolean(link) };
+          }
+
+          return { data: () => event, exists: true };
+        }
+      })
+    })
+  };
+}
+
+test('getManualSignupCount reads the sheet as it stands, not the last synced figure', async (t) => {
+  t.after(() => { delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON; });
+  process.env.FIREBASE_SERVICE_ACCOUNT_JSON = '{"client_email":"a@b.test","private_key":"x"}';
+
+  const db = sheetCountDb({
+    link: { manualRowCount: 7, sheetTitle: 'Registrations', spreadsheetId: 'sheet-1' }
+  });
+  const grid = sheetGrid(manualRow('One'), manualRow('Two'), manualRow('Three'));
+
+  assert.equal(await getManualSignupCount(db, 'evt-1', { readGrid: async () => grid }), 3);
+});
+
+test('getManualSignupCount falls back to the last synced count when the sheet cannot be read', async (t) => {
+  t.after(() => { delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON; });
+  process.env.FIREBASE_SERVICE_ACCOUNT_JSON = '{"client_email":"a@b.test","private_key":"x"}';
+
+  const db = sheetCountDb({
+    link: { manualRowCount: 8, sheetTitle: 'Registrations', spreadsheetId: 'sheet-1' }
+  });
+
+  // Google unreachable. Eight seats are still gone, and reporting 0 would
+  // sell every one of them again.
+  assert.equal(
+    await getManualSignupCount(db, 'evt-1', {
+      readGrid: async () => { throw new Error('Drive unavailable'); }
+    }),
+    8
+  );
+});
+
+test('getManualSignupCount is 0 when sheets are off or the event has no sheet', async (t) => {
+  t.after(() => { delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON; });
+  process.env.FIREBASE_SERVICE_ACCOUNT_JSON = '{"client_email":"a@b.test","private_key":"x"}';
+
+  const readGrid = async () => { throw new Error('should never be read'); };
+
+  // Switched off: the Google Sheets setting is the only switch this feature
+  // has, so a stale recorded count must not keep closing seats.
+  assert.equal(
+    await getManualSignupCount(
+      sheetCountDb({ enabled: false, link: { manualRowCount: 8, spreadsheetId: 'sheet-1' } }),
+      'evt-1',
+      { readGrid }
+    ),
+    0
+  );
+  // On, but this event has never had a sheet.
+  assert.equal(await getManualSignupCount(sheetCountDb(), 'evt-1', { readGrid }), 0);
+  assert.equal(await getManualSignupCount(sheetCountDb(), '', { readGrid }), 0);
 });

@@ -127,13 +127,22 @@ export async function loadRegistrationCounts(db, eventIds = []) {
   const counts = Object.fromEntries(
     [...targetEventIds].map((eventId) => [
       eventId,
-      { held: 0, heldExpiresAt: '', pendingPayment: 0, registered: 0, waitlisted: 0 }
+      {
+        held: 0,
+        heldExpiresAt: '',
+        manualSignups: 0,
+        pendingPayment: 0,
+        registered: 0,
+        waitlisted: 0
+      }
     ])
   );
   const [registrationSnapshot, reservationSnapshot] = await Promise.all([
     db.collection('registrations').get(),
     db.collection('registrationReservations').get()
   ]);
+
+  await addManualSignupCounts(db, counts);
 
   registrationSnapshot.docs.forEach((docSnapshot) => {
     const registration = docSnapshot.data();
@@ -176,6 +185,49 @@ export async function loadRegistrationCounts(db, eventIds = []) {
 
   return counts;
 }
+
+// The signups a coordinator typed into the event's Google Sheet, taken from
+// the figure the last sync recorded rather than from the sheet itself.
+//
+// This is a listing figure, asked for on every page view and on every feed
+// request, so it must not become a call to Google: that would put a third
+// party in the path of the guild's home page. The registration gate reads the
+// sheet live instead (getManualSignupCount), because that is the one moment
+// where being a few minutes behind would seat somebody in a chair that is
+// taken.
+//
+// So these numbers move when the sheet is next synced - on any registration,
+// cancellation or payment for the event, or when an admin presses Update
+// Sheet. A row typed at the door shows up here then, not the moment it is
+// typed.
+async function addManualSignupCounts(db, counts) {
+  const eventIds = Object.keys(counts);
+
+  if (!eventIds.length) {
+    return;
+  }
+
+  // One doc per registration-enabled event, read by id in batches rather than
+  // as a whole-collection get: the feed asks about the events it is showing,
+  // not about every event that ever had a sheet.
+  for (let start = 0; start < eventIds.length; start += SHEET_LINK_READ_BATCH_SIZE) {
+    const batch = eventIds.slice(start, start + SHEET_LINK_READ_BATCH_SIZE);
+    const refs = batch.map((eventId) => db.collection('eventRegistrationSheets').doc(eventId));
+    const snapshots = await db.getAll(...refs);
+
+    snapshots.forEach((snapshot) => {
+      if (!snapshot.exists || !counts[snapshot.id]) {
+        return;
+      }
+
+      const recorded = Math.trunc(Number(snapshot.data()?.manualRowCount || 0));
+
+      counts[snapshot.id].manualSignups = Number.isFinite(recorded) && recorded > 0 ? recorded : 0;
+    });
+  }
+}
+
+const SHEET_LINK_READ_BATCH_SIZE = 200;
 
 function getMillis(value) {
   if (!value) {
@@ -306,6 +358,9 @@ export function serializeEvent(event, origin, registrationCounts = {}, coordinat
     heldCount: registrationCounts.held || 0,
     heldExpiresAt: registrationCounts.heldExpiresAt || '',
     waitlistedCount: registrationCounts.waitlisted || 0,
+    // Hand-entered rows from the event's sheet. Published so a card can say
+    // why an event with two online registrations and twenty seats is full.
+    manualSignupCount: registrationCounts.manualSignups || 0,
     registrationAvailability: availability.label,
     registrationIsFull: availability.isFull,
     visibleFrom: event.visibleFrom || '',
@@ -436,7 +491,8 @@ function getAvailability(event, registrationCounts = {}) {
 
   const registeredCount = Number(registrationCounts.registered || 0)
     + Number(registrationCounts.pendingPayment || 0)
-    + Number(registrationCounts.held || 0);
+    + Number(registrationCounts.held || 0)
+    + Number(registrationCounts.manualSignups || 0);
 
   if (registeredCount >= capacity) {
     const pendingPaymentCount = Number(registrationCounts.pendingPayment || 0);

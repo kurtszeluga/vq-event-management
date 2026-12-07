@@ -2,6 +2,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import {
   REGISTRATION_SHEET_COLUMN_COUNT,
   REGISTRATION_SHEET_HEADERS,
+  countManualSignupRows,
   getRegistrationSheetHeaders,
   buildRegistrationSheetName,
   buildRegistrationSheetUpdate,
@@ -134,6 +135,94 @@ export async function getRegistrationSheetReadiness(db) {
 
 export function registrationSheetRef(db, eventId) {
   return db.collection('eventRegistrationSheets').doc(eventId);
+}
+
+// How many seats the coordinator has taken by typing into the sheet, for the
+// capacity count. Read live rather than taken from the link document, because
+// the recorded figure is only as fresh as the last sync and the question being
+// asked here is "may this person have a seat right now".
+//
+// Never throws, and the fallbacks are chosen so a failure cannot hand out a
+// seat that is gone:
+//
+//   - the feature switched off, or no sheet for this event, is 0. Switching
+//     Google Sheets off is therefore the one switch that turns this off too,
+//     which is why there is no second one;
+//   - a read that fails falls back to the count the last sync recorded. Stale
+//     by however long, but it is the best evidence there is, and it is never
+//     an invented 0.
+//
+// Read through the app's own column width so the Registration ID column is
+// always in range. A coordinator's own columns to the right are not read: they
+// cannot make a row theirs or not, and the narrower range is one less thing to
+// get wrong.
+//
+// Called BEFORE the capacity transaction, never inside one - it is an HTTP
+// round trip to Google, and a transaction that retries would make it again.
+//
+// The read is injectable for the same reason writeRegistrationGrid's client
+// is: the fallbacks above are the whole point of this function, and they are
+// only worth anything if they can be tested without Google.
+export async function getManualSignupCount(db, eventId, {
+  readGrid = readSheetGrid
+} = {}) {
+  if (!eventId) {
+    return 0;
+  }
+
+  try {
+    const readiness = await getRegistrationSheetReadiness(db);
+
+    if (!readiness.ready) {
+      return 0;
+    }
+
+    const linkSnap = await registrationSheetRef(db, eventId).get();
+    const link = linkSnap.exists ? linkSnap.data() : null;
+
+    if (!link?.spreadsheetId) {
+      return 0;
+    }
+
+    const recorded = toRowCount(link.manualRowCount);
+
+    try {
+      const eventSnap = await db.collection('events').doc(eventId).get();
+      const headers = getRegistrationSheetHeaders(
+        eventSnap.exists ? { eventId, ...eventSnap.data() } : null
+      );
+
+      return countManualSignupRows(await readGrid({ headers, link }), { headers });
+    } catch (error) {
+      console.error('Could not count hand-entered signups; using the last synced count', eventId, error);
+
+      return recorded;
+    }
+  } catch (error) {
+    console.error('Could not count hand-entered signups', eventId, error);
+
+    return 0;
+  }
+}
+
+async function readSheetGrid({ headers, link }) {
+  const accessToken = await getGoogleAccessToken(getServiceAccountJson(), GOOGLE_SHEETS_SCOPE);
+
+  return readValues({
+    accessToken,
+    range: buildA1Range(
+      link.sheetTitle || SHEET_TAB_TITLE,
+      'A1',
+      toColumnLetter(headers.length - 1)
+    ),
+    spreadsheetId: link.spreadsheetId
+  });
+}
+
+function toRowCount(value) {
+  const count = Math.trunc(Number(value || 0));
+
+  return Number.isFinite(count) && count > 0 ? count : 0;
 }
 
 // Has anybody been in the sheet since the sync last wrote it?
