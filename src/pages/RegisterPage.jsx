@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import MembershipQuestionFields from '../components/MembershipQuestionFields.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import RegistrationPaymentPanel from '../components/RegistrationPaymentPanel.jsx';
 import SeatHoldStatus from '../components/SeatHoldStatus.jsx';
@@ -49,10 +50,6 @@ import {
 import { assumesPaymentAtEvent } from '../utils/registrationEligibility.js';
 import { UNLISTED_EVENT_TYPES } from '../data/eventOptions.js';
 import {
-  MEMBERSHIP_PHONE_TYPES,
-  MEMBERSHIP_RENEWAL_TYPES,
-  MEMBERSHIP_SKILLS_MAX_LENGTH,
-  MEMBERSHIP_VETERAN_ANSWERS,
   getMembershipAddressErrors,
   getMembershipAnswerErrors
 } from '../../shared/membershipQuestions.js';
@@ -1301,84 +1298,18 @@ function RegisterPage() {
                 </div>
               ) : null}
               {isMembershipRegistration ? (
-                <div className="membership-questions">
-                  <h3>Membership Questions</h3>
-                  <div
-                    className={`radio-field ${fieldErrors.membershipPhoneType ? 'field-invalid' : ''}`}
-                  >
-                    <span>Select the type of phone *</span>
-                    <div className="radio-options">
-                      {MEMBERSHIP_PHONE_TYPES.map((option) => (
-                        <label className="checkbox-label" key={option.value}>
-                          <input
-                            checked={membershipPhoneType === option.value}
-                            disabled={submitting || Boolean(confirmation)}
-                            name="membership-phone-type"
-                            type="radio"
-                            value={option.value}
-                            onChange={() => setMembershipPhoneType(option.value)}
-                          />
-                          <span>{option.label}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                  <div
-                    className={`radio-field ${fieldErrors.membershipRenewalType ? 'field-invalid' : ''}`}
-                  >
-                    <span>Are you a New member or Renewing your membership? *</span>
-                    <div className="radio-options">
-                      {MEMBERSHIP_RENEWAL_TYPES.map((option) => (
-                        <label className="checkbox-label" key={option.value}>
-                          <input
-                            checked={membershipRenewalType === option.value}
-                            disabled={submitting || Boolean(confirmation)}
-                            name="membership-renewal-type"
-                            type="radio"
-                            value={option.value}
-                            onChange={() => setMembershipRenewalType(option.value)}
-                          />
-                          <span>{option.label}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                  <div
-                    className={`radio-field ${fieldErrors.membershipVeteran ? 'field-invalid' : ''}`}
-                  >
-                    <span>Are you a Veteran? *</span>
-                    <div className="radio-options">
-                      {MEMBERSHIP_VETERAN_ANSWERS.map((option) => (
-                        <label className="checkbox-label" key={option.value}>
-                          <input
-                            checked={membershipVeteran === option.value}
-                            disabled={submitting || Boolean(confirmation)}
-                            name="membership-veteran"
-                            type="radio"
-                            value={option.value}
-                            onChange={() => setMembershipVeteran(option.value)}
-                          />
-                          <span>{option.label}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                  <label>
-                    <span>
-                      What skills set (previous work skills, quilting techniques
-                      or designs, life experience and other talents) would you be
-                      willing to share?
-                    </span>
-                    <textarea
-                      disabled={submitting || Boolean(confirmation)}
-                      maxLength={MEMBERSHIP_SKILLS_MAX_LENGTH}
-                      rows={4}
-                      value={membershipSkills}
-                      onChange={(inputEvent) => setMembershipSkills(inputEvent.target.value)}
-                    />
-                    <span className="form-help">Optional.</span>
-                  </label>
-                </div>
+                <MembershipQuestionFields
+                  disabled={submitting || Boolean(confirmation)}
+                  fieldErrors={fieldErrors}
+                  phoneType={membershipPhoneType}
+                  renewalType={membershipRenewalType}
+                  skills={membershipSkills}
+                  veteran={membershipVeteran}
+                  onPhoneTypeChange={setMembershipPhoneType}
+                  onRenewalTypeChange={setMembershipRenewalType}
+                  onSkillsChange={setMembershipSkills}
+                  onVeteranChange={setMembershipVeteran}
+                />
               ) : null}
               {needsProfileEdits ? (
                 <div className="detail-actions">

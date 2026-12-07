@@ -16,6 +16,12 @@ import {
   isPaidEvent as getIsPaidEvent
 } from '../../utils/registrationEligibility.js';
 import { isMembershipEvent } from '../../../shared/membershipDues.js';
+import MembershipQuestionFields from '../MembershipQuestionFields.jsx';
+import {
+  getMembershipAddressErrors,
+  getMembershipAnswerErrors
+} from '../../../shared/membershipQuestions.js';
+import { US_STATES } from '../../data/usStates.js';
 
 const MAX_VISIBLE_RESULTS = 8;
 const ACTIVE_REGISTRATION_STATUSES = ['Pending Payment', 'Registered', 'Waitlisted'];
@@ -57,6 +63,19 @@ function AdminRegisterMemberPanel({
   const [newLastName, setNewLastName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPhone, setNewPhone] = useState('');
+  // Membership only. The same four questions and the same address the
+  // member-facing signup collects, because they go on the same registration
+  // record and the membership coordinator reads them off it.
+  const [membershipPhoneType, setMembershipPhoneType] = useState('');
+  const [membershipRenewalType, setMembershipRenewalType] = useState('');
+  const [membershipVeteran, setMembershipVeteran] = useState('');
+  const [membershipSkills, setMembershipSkills] = useState('');
+  const [membershipStreet, setMembershipStreet] = useState('');
+  const [membershipCity, setMembershipCity] = useState('');
+  const [membershipState, setMembershipState] = useState('');
+  const [membershipPostalCode, setMembershipPostalCode] = useState('');
+  // The admin's attestation, which stands in for the member's own checkbox.
+  const [termsAttested, setTermsAttested] = useState(false);
   const [duplicateRegistration, setDuplicateRegistration] = useState(null);
   const [cashCheckOverride, setCashCheckOverride] = useState(false);
   const [paymentReceived, setPaymentReceived] = useState(false);
@@ -112,6 +131,37 @@ function AdminRegisterMemberPanel({
     return findActiveRegistration(existingRegistrations, { email: newPersonEmail });
   }, [addingNewPerson, existingRegistrations, newPersonEmail]);
   const activeDuplicate = duplicateRegistration || newPersonDuplicate;
+  // A membership needs a mailing address, because the guild posts to its
+  // members and the coordinator reads the address off the registration sheet.
+  // For a member the guild already holds, it comes from their profile and is
+  // not editable here - the same rule as their name and phone - so an
+  // incomplete one is reported with where to fix it rather than patched
+  // inline. For a walk-in there is no profile, so it is typed.
+  const membershipAddressFromProfile = selectedMember?.billingAddress || null;
+  const membershipAddress = selectedMember
+    ? {
+      city: membershipAddressFromProfile?.city || '',
+      postalCode: membershipAddressFromProfile?.postalCode || '',
+      state: membershipAddressFromProfile?.state || '',
+      street: membershipAddressFromProfile?.street || ''
+    }
+    : {
+      city: membershipCity.trim(),
+      postalCode: membershipPostalCode.trim(),
+      state: membershipState.trim(),
+      street: membershipStreet.trim()
+    };
+  const membershipIssue = getMembershipIssue({
+    address: membershipAddress,
+    addressFromProfile: Boolean(selectedMember),
+    isMembershipSignup,
+    matchedProfileOnWalkIn: addingNewPerson ? matchedExistingProfile : null,
+    phoneType: membershipPhoneType,
+    renewalType: membershipRenewalType,
+    skills: membershipSkills,
+    termsAttested,
+    veteran: membershipVeteran
+  });
   const newPersonIssue = getNewPersonIssue({
     addingNewPerson,
     email: newEmail,
@@ -148,6 +198,15 @@ function AdminRegisterMemberPanel({
     setNewLastName('');
     setNewEmail('');
     setNewPhone('');
+    setMembershipPhoneType('');
+    setMembershipRenewalType('');
+    setMembershipVeteran('');
+    setMembershipSkills('');
+    setMembershipStreet('');
+    setMembershipCity('');
+    setMembershipState('');
+    setMembershipPostalCode('');
+    setTermsAttested(false);
     setDuplicateRegistration(null);
     setCashCheckOverride(false);
     setPaymentReceived(false);
@@ -187,6 +246,15 @@ function AdminRegisterMemberPanel({
     setNewLastName('');
     setNewEmail('');
     setNewPhone('');
+    setMembershipPhoneType('');
+    setMembershipRenewalType('');
+    setMembershipVeteran('');
+    setMembershipSkills('');
+    setMembershipStreet('');
+    setMembershipCity('');
+    setMembershipState('');
+    setMembershipPostalCode('');
+    setTermsAttested(false);
     setDuplicateRegistration(null);
     setCashCheckOverride(false);
     setPaymentReceived(false);
@@ -214,8 +282,8 @@ function AdminRegisterMemberPanel({
       return;
     }
 
-    if (addingNewPerson && isMembershipSignup) {
-      setFormError('A membership signup has to be completed by the person joining, so the terms are accepted by them.');
+    if (membershipIssue) {
+      setFormError(membershipIssue);
       return;
     }
 
@@ -284,6 +352,33 @@ function AdminRegisterMemberPanel({
         paymentReceived: showPaymentReceivedPrompt && paymentReceived,
         paymentReceivedMethod: showPaymentReceivedPrompt && paymentReceived ? paymentReceivedMethod : '',
         phone: addingNewPerson ? newPhone.trim() : (selectedMember.phone || ''),
+        // Membership only, and only what the signup itself sends. The terms
+        // version is NOT sent: this panel does not subscribe to app settings,
+        // so the server reads the version in force and records that instead of
+        // a guess made here.
+        ...(isMembershipSignup
+          ? {
+            adminTermsAttested: true,
+            membershipAnswers: {
+              membershipPhoneType,
+              membershipRenewalType,
+              membershipSkills: membershipSkills.trim(),
+              membershipVeteran
+            },
+            // Only ever for a walk-in: a member the guild already holds keeps
+            // the address on their profile, which this form does not edit.
+            // The server ignores typed details against an existing profile
+            // for the same reason.
+            ...(addingNewPerson
+              ? { profileUpdates: {
+                billingAddress: membershipAddress,
+                firstName: newFirstName.trim(),
+                lastName: newLastName.trim(),
+                phone: newPhone.trim()
+              } }
+              : {})
+          }
+          : {}),
         // Left out entirely on the walk-in path: its absence is what tells
         // the server this is somebody with no record yet.
         ...(addingNewPerson ? {} : { profileUserId: selectedMember.userId || selectedMember.id })
@@ -412,26 +507,16 @@ function AdminRegisterMemberPanel({
               {/* Offered without searching first, not only after a search
                   comes up empty: a coordinator at the door already knows the
                   person is new, and making them type a name into a search box
-                  to be told so is a step for nothing.
-
-                  Not offered on a Membership signup - see isMembershipSignup. */}
-              {isMembershipSignup ? (
-                <p className="form-help">
-                  Only a member the guild already has a profile for can be signed up here. A new
-                  membership has to be completed by the person joining, so the terms are accepted
-                  by them - send them the membership link instead.
-                </p>
-              ) : (
-                <div className="form-actions">
-                  <button
-                    className="button-link button-reset secondary-action"
-                    type="button"
-                    onClick={handleStartNewPerson}
-                  >
-                    Register Someone Not In The System
-                  </button>
-                </div>
-              )}
+                  to be told so is a step for nothing. */}
+              <div className="form-actions">
+                <button
+                  className="button-link button-reset secondary-action"
+                  type="button"
+                  onClick={handleStartNewPerson}
+                >
+                  {isMembershipSignup ? 'Sign Up Someone New' : 'Register Someone Not In The System'}
+                </button>
+              </div>
             </>
           ) : (
             <>
@@ -567,6 +652,104 @@ function AdminRegisterMemberPanel({
                   ) : null}
                 </>
               )}
+              {isMembershipSignup ? (
+                <>
+                  {/* The member-facing signup's own questions, from one
+                      component so the two forms cannot ask different things
+                      about the same record. */}
+                  <MembershipQuestionFields
+                    disabled={submitting}
+                    namePrefix="admin-membership"
+                    phoneType={membershipPhoneType}
+                    renewalType={membershipRenewalType}
+                    skills={membershipSkills}
+                    veteran={membershipVeteran}
+                    onPhoneTypeChange={setMembershipPhoneType}
+                    onRenewalTypeChange={setMembershipRenewalType}
+                    onSkillsChange={setMembershipSkills}
+                    onVeteranChange={setMembershipVeteran}
+                  />
+                  <h3>Mailing Address</h3>
+                  {addingNewPerson ? (
+                    <div className="form-grid">
+                      <label>
+                        <span>Street *</span>
+                        <input
+                          disabled={submitting}
+                          onChange={(inputEvent) => setMembershipStreet(inputEvent.target.value)}
+                          value={membershipStreet}
+                        />
+                      </label>
+                      <label>
+                        <span>City *</span>
+                        <input
+                          disabled={submitting}
+                          onChange={(inputEvent) => setMembershipCity(inputEvent.target.value)}
+                          value={membershipCity}
+                        />
+                      </label>
+                      <label>
+                        <span>State *</span>
+                        <select
+                          disabled={submitting}
+                          onChange={(inputEvent) => setMembershipState(inputEvent.target.value)}
+                          value={membershipState}
+                        >
+                          <option value="">Select a state</option>
+                          {US_STATES.map((state) => (
+                            <option key={state.value} value={state.value}>{state.label}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        <span>ZIP *</span>
+                        <input
+                          disabled={submitting}
+                          onChange={(inputEvent) => setMembershipPostalCode(inputEvent.target.value)}
+                          value={membershipPostalCode}
+                        />
+                      </label>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="form-help">
+                        {[
+                          membershipAddress.street,
+                          membershipAddress.city,
+                          [membershipAddress.state, membershipAddress.postalCode]
+                            .filter(Boolean).join(' ')
+                        ].filter(Boolean).join(', ') || 'No mailing address on this profile.'}
+                      </p>
+                      <p className="form-help">
+                        The guild posts to its members, so a membership needs one. It comes from
+                        the profile and cannot be edited here - add it in User Controls if it is
+                        missing or wrong.
+                      </p>
+                    </>
+                  )}
+                  {/* The admin's attestation in place of the member's own
+                      checkbox. The record stores the terms version and the
+                      date exactly as a member's signup does, and says it came
+                      through this admin - rather than claiming the member
+                      clicked something they never saw. */}
+                  <label className="checkbox-label">
+                    <input
+                      checked={termsAttested}
+                      disabled={submitting}
+                      type="checkbox"
+                      onChange={(inputEvent) => setTermsAttested(inputEvent.target.checked)}
+                    />
+                    <span>
+                      I confirm {selectedMemberDisplayName || 'this member'} has been given the
+                      Guild terms and conditions and agrees to them. This is recorded against your
+                      name on their membership.
+                    </span>
+                  </label>
+                  {membershipIssue && !activeDuplicate ? (
+                    <p className="form-error">{membershipIssue}</p>
+                  ) : null}
+                </>
+              ) : null}
               {canOverrideCashCheck ? (
                 <label className="checkbox-label">
                   <input
@@ -666,14 +849,16 @@ function AdminRegisterMemberPanel({
                     || Boolean(activeDuplicate)
                     || Boolean(profileIssue)
                     || Boolean(newPersonIssue)
-                    || (addingNewPerson && isMembershipSignup)
+                    || Boolean(membershipIssue)
                     || (showPaymentReceivedPrompt && paymentReceived && !paymentReceivedMethod)
                   }
                   type="submit"
                 >
                   {submitting
                     ? 'Registering...'
-                    : (addingNewPerson ? 'Register This Person' : 'Register Member')}
+                    : (isMembershipSignup
+                      ? 'Record Membership'
+                      : (addingNewPerson ? 'Register This Person' : 'Register Member'))}
                 </button>
                 <button
                   className="button-link button-reset secondary-action"
@@ -704,6 +889,62 @@ function AdminRegisterMemberPanel({
       />
     </>
   );
+}
+
+// What stops a membership being recorded. Every one of these is a rule the
+// server enforces too, checked here so the admin reads it beside the field
+// rather than as a submit-time refusal:
+//
+// - the three required questions (skills is optional, by the guild's own form)
+// - a complete mailing address, because the guild posts to its members and the
+//   coordinator reads it off the registration sheet
+// - the attestation, which is what stands in for the member's own checkbox
+//
+// And one rule only this side has: a walk-in whose typed address turns out to
+// match a profile the guild already holds is sent to that profile. Both the
+// address and the questions would otherwise be read off a record this form is
+// not allowed to edit, so what the admin typed would quietly not be used.
+function getMembershipIssue({
+  address,
+  addressFromProfile,
+  isMembershipSignup,
+  matchedProfileOnWalkIn,
+  phoneType,
+  renewalType,
+  skills,
+  termsAttested,
+  veteran
+}) {
+  if (!isMembershipSignup) {
+    return '';
+  }
+
+  if (matchedProfileOnWalkIn) {
+    return 'The guild already has a profile for that email address. Use that profile so the membership goes on their record.';
+  }
+
+  const answerErrors = getMembershipAnswerErrors({
+    phoneType,
+    renewalType,
+    skills,
+    veteran
+  });
+
+  if (Object.keys(answerErrors).length) {
+    return 'Answer every required membership question before recording this membership.';
+  }
+
+  if (Object.keys(getMembershipAddressErrors(address)).length) {
+    return addressFromProfile
+      ? 'This member has no complete mailing address on their profile. Add it in User Controls, then record their membership.'
+      : 'Enter a complete mailing address - street, city, state and ZIP.';
+  }
+
+  if (!termsAttested) {
+    return 'Confirm that this member has been given the Guild terms and agrees to them.';
+  }
+
+  return '';
 }
 
 // What stops the walk-in path submitting. Deliberately short: a name and an

@@ -79,6 +79,20 @@ const CASH_CHECK_ONLY_EVENT = {
   title: 'Hand Quilting Basics'
 };
 
+// Membership is an event type like any other, which is why the server applies
+// the signup's own rules to an admin's request: the terms, the four questions
+// and the mailing address.
+const MEMBERSHIP_EVENT = {
+  ...LIVE,
+  allowCashCheckPayment: true,
+  allowNonMemberRegistration: true,
+  cost: 50,
+  eventType: 'Membership',
+  id: 'event-5',
+  isPaid: true,
+  title: '2027 Annual Guild Membership'
+};
+
 function renderPanel(overrides = {}) {
   const props = {
     event: FREE_EVENT,
@@ -914,14 +928,13 @@ describe('registering somebody not in the system', () => {
     expect(screen.getByRole('button', { name: 'Register This Person' })).toBeDisabled();
   });
 
-  it('is not offered on a membership signup', () => {
-    // An admin cannot accept the guild's terms for somebody who is not there,
-    // which is the one thing the old "pick an existing profile" rule was
-    // protecting. The server refuses it too.
-    renderPanel({ event: { ...FREE_EVENT, eventType: 'Membership', id: 'event-5', title: 'Membership' } });
+  it('is offered on a membership signup too, under its own label', () => {
+    // Blocked for a day while the terms question was open: an admin cannot
+    // click the member's checkbox for them. Answered by the admin attesting
+    // instead, so a new member can now be signed up at a meeting.
+    renderPanel({ event: MEMBERSHIP_EVENT });
 
-    expect(screen.queryByRole('button', { name: 'Register Someone Not In The System' })).toBeNull();
-    expect(screen.getByText(/has to be completed by the person joining/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign Up Someone New' })).toBeInTheDocument();
   });
 });
 
@@ -939,5 +952,181 @@ describe('a walk-in whose address matches an unusable profile', () => {
     // matched profile", which is written for somebody reactivating their own.
     expect(screen.getByText(/Reactivate them via User Controls/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Register This Person' })).toBeDisabled();
+  });
+});
+
+// Recording a membership taken at a meeting. The admin cannot click the
+// member's own terms checkbox, so they attest instead - the decision Kurt made
+// on 2026-12-07 - and the panel asks for everything else the member-facing
+// signup asks for, because it all lands on the same registration record.
+describe('recording a membership for an existing member', () => {
+  const ADDRESSED_MEMBER = {
+    billingAddress: { city: 'Sanford', country: 'United States', postalCode: '27330', state: 'NC', street: '12 Quilt Lane' },
+    email: 'addie@example.com',
+    firstName: 'Addie',
+    id: 'user-9',
+    lastName: 'Address',
+    membershipStatus: 'Unknown',
+    phone: '9195550000',
+    status: 'Active',
+    userId: 'user-9'
+  };
+
+  async function answerQuestions(user) {
+    await user.click(screen.getByRole('radio', { name: 'Cell Phone (Mobile)' }));
+    await user.click(screen.getByRole('radio', { name: 'New Member' }));
+    await user.click(screen.getByRole('radio', { name: 'No' }));
+  }
+
+  it('asks the signup questions and refuses to submit without them', async () => {
+    const user = userEvent.setup();
+    renderPanel({ event: MEMBERSHIP_EVENT, users: [ADDRESSED_MEMBER] });
+
+    await searchAndSelect(user, 'addie', 'Addie');
+
+    expect(screen.getByText('Membership Questions')).toBeInTheDocument();
+
+    const submit = screen.getByRole('button', { name: 'Record Membership' });
+
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(/Answer every required membership question/i)).toBeInTheDocument();
+  });
+
+  it('will not record it until the admin attests the terms', async () => {
+    const user = userEvent.setup();
+    renderPanel({ event: MEMBERSHIP_EVENT, users: [ADDRESSED_MEMBER] });
+
+    await searchAndSelect(user, 'addie', 'Addie');
+    await answerQuestions(user);
+
+    expect(screen.getByRole('button', { name: 'Record Membership' })).toBeDisabled();
+    expect(screen.getByText(/has been given the Guild terms and agrees/i)).toBeInTheDocument();
+  });
+
+  it('sends the attestation and the answers, and no terms version', async () => {
+    const user = userEvent.setup();
+    createAdminRegistration.mockResolvedValue({ status: 'Registered' });
+    renderPanel({ event: MEMBERSHIP_EVENT, users: [ADDRESSED_MEMBER] });
+
+    await searchAndSelect(user, 'addie', 'Addie');
+    await answerQuestions(user);
+    await user.click(screen.getByRole('checkbox', { name: /has been given the Guild terms/i }));
+    await user.click(screen.getByRole('button', { name: 'Record Membership' }));
+
+    await waitFor(() => expect(createAdminRegistration).toHaveBeenCalled());
+
+    const [payload] = createAdminRegistration.mock.calls[0];
+
+    expect(payload.adminTermsAttested).toBe(true);
+    // Never the member's own acceptance: that field is their act, and the
+    // server only honours adminTermsAttested for an admin-authorized request.
+    expect('termsAccepted' in payload).toBe(false);
+    // The version in force is read server-side - this panel does not
+    // subscribe to app settings, so a guess made here could name the wrong one.
+    expect('termsVersion' in payload).toBe(false);
+    expect(payload.membershipAnswers).toEqual({
+      membershipPhoneType: 'cell',
+      membershipRenewalType: 'new',
+      membershipSkills: '',
+      membershipVeteran: 'no'
+    });
+  });
+
+  it('never sends profileUpdates for a member the guild already holds', async () => {
+    const user = userEvent.setup();
+    createAdminRegistration.mockResolvedValue({ status: 'Registered' });
+    renderPanel({ event: MEMBERSHIP_EVENT, users: [ADDRESSED_MEMBER] });
+
+    await searchAndSelect(user, 'addie', 'Addie');
+    await answerQuestions(user);
+    await user.click(screen.getByRole('checkbox', { name: /has been given the Guild terms/i }));
+    await user.click(screen.getByRole('button', { name: 'Record Membership' }));
+
+    await waitFor(() => expect(createAdminRegistration).toHaveBeenCalled());
+
+    // Their address comes from their profile, which this form does not edit. A
+    // billingAddress-only update would arrive at the server with the name and
+    // phone sanitized to '' and wipe them.
+    const [payload] = createAdminRegistration.mock.calls[0];
+
+    expect('profileUpdates' in payload).toBe(false);
+  });
+
+  it('says where to fix a profile with no mailing address', async () => {
+    const user = userEvent.setup();
+    renderPanel({
+      event: MEMBERSHIP_EVENT,
+      users: [{ ...ADDRESSED_MEMBER, billingAddress: null }]
+    });
+
+    await searchAndSelect(user, 'addie', 'Addie');
+    await answerQuestions(user);
+
+    // The guild posts to its members and the coordinator reads the address off
+    // the sheet, so a membership cannot be taken without one.
+    expect(screen.getByText(/no complete mailing address on their profile/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Record Membership' })).toBeDisabled();
+  });
+});
+
+describe('signing up a brand-new member at a meeting', () => {
+  async function fillNewMember(user) {
+    await user.click(screen.getByRole('button', { name: 'Sign Up Someone New' }));
+    await user.type(screen.getByLabelText('First Name *'), 'Nina');
+    await user.type(screen.getByLabelText('Last Name *'), 'Newcomer');
+    await user.type(screen.getByLabelText('Email *'), 'nina@example.com');
+    await user.click(screen.getByRole('radio', { name: 'Cell Phone (Mobile)' }));
+    await user.click(screen.getByRole('radio', { name: 'New Member' }));
+    await user.click(screen.getByRole('radio', { name: 'No' }));
+  }
+
+  it('types the address, because there is no profile to read it from', async () => {
+    const user = userEvent.setup();
+    createAdminRegistration.mockResolvedValue({ status: 'Registered' });
+    renderPanel({ event: MEMBERSHIP_EVENT, users: [] });
+
+    await fillNewMember(user);
+
+    const submit = screen.getByRole('button', { name: 'Record Membership' });
+
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(/Enter a complete mailing address/i)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Street *'), '9 Thimble Road');
+    await user.type(screen.getByLabelText('City *'), 'Sanford');
+    await user.selectOptions(screen.getByLabelText('State *'), 'NC');
+    await user.type(screen.getByLabelText('ZIP *'), '27330');
+    await user.click(screen.getByRole('checkbox', { name: /has been given the Guild terms/i }));
+    await user.click(submit);
+
+    await waitFor(() => expect(createAdminRegistration).toHaveBeenCalled());
+
+    const [payload] = createAdminRegistration.mock.calls[0];
+
+    expect('profileUserId' in payload).toBe(false);
+    expect(payload.adminTermsAttested).toBe(true);
+    expect(payload.profileUpdates.billingAddress).toEqual({
+      city: 'Sanford',
+      postalCode: '27330',
+      state: 'NC',
+      street: '9 Thimble Road'
+    });
+  });
+
+  it('sends them to the existing profile when the address is already known', async () => {
+    const user = userEvent.setup();
+    renderPanel({ event: MEMBERSHIP_EVENT });
+
+    await user.click(screen.getByRole('button', { name: 'Sign Up Someone New' }));
+    await user.type(screen.getByLabelText('First Name *'), 'Ada');
+    await user.type(screen.getByLabelText('Last Name *'), 'Lovelace');
+    await user.type(screen.getByLabelText('Email *'), 'ada@example.com');
+
+    // Otherwise the typed address and answers would be read off a record this
+    // form is not allowed to edit, so what the admin typed would be silently
+    // dropped - the server ignores typed details against an existing profile.
+    expect(screen.getByText(/Use that profile so the membership goes on their record/i))
+      .toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Record Membership' })).toBeDisabled();
   });
 });

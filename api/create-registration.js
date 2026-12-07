@@ -10,7 +10,7 @@ import {
   getMembershipAnswerErrors,
   sanitizeMembershipAnswers
 } from '../shared/membershipQuestions.js';
-import { getRequireMembershipCheck } from './_lib/membership-settings.js';
+import { getMembershipSettings, getRequireMembershipCheck } from './_lib/membership-settings.js';
 import { syncEventRegistrantNames } from './_lib/event-registrant-names.js';
 import {
   getManualSignupCount,
@@ -898,7 +898,8 @@ async function createRegistration(db, payload, authorization) {
   const attemptRef = payload.idempotencyKey
     ? db.collection('registrationAttempts').doc(payload.idempotencyKey)
     : null;
-  const requireMembershipCheck = await getRequireMembershipCheck(db);
+  const { requireMembershipCheck, termsVersion: settingsTermsVersion } =
+    await getMembershipSettings(db);
   // Outside the transaction on purpose: this is an HTTP call to Google, and a
   // transaction that retries would make it again. It is read here rather than
   // taken from the last sync so the seats a coordinator has filled by hand are
@@ -1080,23 +1081,40 @@ async function createRegistration(db, payload, authorization) {
     // profileUpdates are only applied to a profile that already exists. Now
     // that a members-only registration creates the profile, it may as well
     // keep what they typed.
-    const resolvedBillingAddress = resolveMembershipAddress(profile, profileUpdates);
+    // An admin's typed details are never written onto a profile the guild
+    // already holds - see the profileUpdates block further down - so they must
+    // not stand in for its address either, or a membership would be checked
+    // against an address the profile will not end up carrying. For a walk-in
+    // with no profile there is nothing to overwrite and the typed address is
+    // the only one there is.
+    const adminTypedDetailsApply = !(profile && authorization.kind === 'admin');
+    const resolvedBillingAddress = resolveMembershipAddress(
+      profile,
+      adminTypedDetailsApply ? profileUpdates : {}
+    );
 
     // Checked here as well as in the browser. The browser's copy is what makes
     // the form usable; this is what makes the answers trustworthy, since the
     // request can be made without it.
-    // Joining the guild means accepting its terms, and an admin cannot accept
-    // them for somebody who is not there - the member-facing signup verifies
-    // the address by emailed code for the same reason. So the walk-in path
-    // stops at Membership, and says where to go instead. Recording dues for a
-    // member the guild DOES have a profile for is a different case and is
-    // unaffected.
-    if (membershipRegistration && authorization.kind === 'admin' && !payload.profileUserId) {
-      throw httpError(400, 'A membership signup has to be completed by the person joining, so the terms are accepted by them. Send them the membership link, or pick their existing profile if the guild already has one.');
-    }
+    // Joining the guild means accepting its terms, and an admin cannot click
+    // the member's checkbox for them. They attest instead: the coordinator
+    // confirms the member has been given the terms and agrees to them, and the
+    // record carries the version and the date exactly as a member's own signup
+    // does, with registeredByAdmin/registeredByAdminName already saying
+    // through whom it arrived. That is the pattern the CSV import set for a
+    // membership taken on paper (buildImportedNewProfile writes the same three
+    // fields with membershipMatchedBy 'csv').
+    //
+    // What is NOT allowed is an admin request sending termsAccepted: that is
+    // the member's own act, and a record claiming it when nobody clicked it
+    // would be a forged agreement on the guild's dues evidence.
+    const adminAttestedTerms = authorization.kind === 'admin' && payload.adminTermsAttested;
+    const memberAcceptedTerms = authorization.kind !== 'admin' && payload.termsAccepted;
 
-    if (membershipRegistration && !payload.termsAccepted) {
-      throw httpError(400, 'You must agree to the Guild terms and conditions before signing up.');
+    if (membershipRegistration && !adminAttestedTerms && !memberAcceptedTerms) {
+      throw httpError(400, authorization.kind === 'admin'
+        ? 'Confirm that this member has been given the Guild terms and agrees to them before recording their membership.'
+        : 'You must agree to the Guild terms and conditions before signing up.');
     }
 
     if (membershipRegistration) {
@@ -1205,7 +1223,12 @@ async function createRegistration(db, payload, authorization) {
       // sold on terms the record cannot name is not evidence of anything.
       // Non-membership registrations write '' so the field set stays one
       // shape across every registration.
-      termsAcceptedVersion: membershipRegistration ? (payload.termsVersion || 'Membership Terms') : '',
+      // The admin panel sends no version - it does not subscribe to app
+      // settings - so the one in force is read server-side rather than
+      // recorded as the generic 'Membership Terms' this used to fall back to.
+      termsAcceptedVersion: membershipRegistration
+        ? (payload.termsVersion || settingsTermsVersion)
+        : '',
       termsAcceptedDate: membershipRegistration ? FieldValue.serverTimestamp() : null,
       paymentMethod: collectedPayment?.method || '',
       paymentNote: adminCollectedPayment
@@ -1282,7 +1305,13 @@ async function createRegistration(db, payload, authorization) {
       };
     }
 
-    if (profile && payload.profileUpdates) {
+    // Deliberately not reached by an admin request against an existing
+    // profile. Register A Member registers somebody for an event; it does not
+    // edit their profile, and a billingAddress-only update would arrive here
+    // with firstName, lastName and phone sanitized to '' - wiping the member's
+    // name and number. The panel steers the admin to the matched profile
+    // instead; this is the structural half of the same rule.
+    if (profile && payload.profileUpdates && adminTypedDetailsApply) {
       const profileUpdatePayload = {
         firstName: payload.profileUpdates.firstName,
         lastName: payload.profileUpdates.lastName,
@@ -1892,6 +1921,12 @@ function sanitizeRegistrationPayload(payload) {
     reactivateProfile: Boolean(payload.reactivateProfile),
     reactivationTermsAccepted: Boolean(payload.reactivationTermsAccepted),
     squarePaymentToken: String(payload.squarePaymentToken || '').trim(),
+    // An admin confirming the member has been given the terms and agrees to
+    // them. Kept as its own field rather than letting the admin panel send
+    // termsAccepted, so nothing can write a member's own acceptance on their
+    // behalf: this one is only honoured for an admin-authorized request, and
+    // the registration records who it came through.
+    adminTermsAttested: Boolean(payload.adminTermsAttested),
     termsAccepted: Boolean(payload.termsAccepted),
     termsVersion: String(payload.termsVersion || '').trim(),
     verificationChallengeId: cleanText(payload.verificationChallengeId),
