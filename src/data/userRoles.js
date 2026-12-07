@@ -33,10 +33,16 @@ export const USER_PERMISSION_OPTIONS = [
     label: 'Manage Programs'
   },
   {
-    description: 'Opens everything else events: the Workshops tab and the '
-      + 'Retreats/Other Events tab, plus Business Listings, For Sale, Membership and '
-      + 'Archive. It does NOT include Programs or Challenges, which each have a '
-      + 'permission of their own.',
+    description: 'Opens the Workshops tab only: the guild workshops, their supply lists '
+      + 'and their registration windows. Grant this alone to someone who books the '
+      + 'workshops and nothing else.',
+    key: 'manageWorkshops',
+    label: 'Manage Workshops'
+  },
+  {
+    description: 'Opens everything else events: the Retreats/Other Events tab, plus '
+      + 'Business Listings, For Sale, Membership and Archive. It does NOT include '
+      + 'Programs, Workshops or Challenges, which each have a permission of their own.',
     key: 'manageEvents',
     label: 'Manage Events And Activities'
   },

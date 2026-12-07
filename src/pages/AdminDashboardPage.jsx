@@ -57,13 +57,20 @@ function AdminDashboardPage() {
   const canManageEvents = hasPermission('manageEvents');
   const canManagePrograms = hasPermission('managePrograms');
   const canManageChallenges = hasPermission('manageChallenges');
+  // Workshops split out of Manage Events And Activities on 2026-12-07, the
+  // same way Programs and Challenges did: the guild hands one calendar to one
+  // coordinator rather than every control at once.
+  const canManageWorkshops = hasPermission('manageWorkshops');
   // Anything that is about EVENTS rather than about a particular tab has to
   // ask this, not canManageEvents. Reading the events collection, editing an
   // event, loading registration counts: a Programs-only admin does all three,
   // just for fewer types. Gating the subscription on canManageEvents alone is
   // what made the Programs tab show "No events yet" - the list was never
   // fetched at all, which looks identical to there being none.
-  const canManageAnyEvents = canManageEvents || canManagePrograms || canManageChallenges;
+  const canManageAnyEvents = canManageEvents
+    || canManagePrograms
+    || canManageChallenges
+    || canManageWorkshops;
   // Which types the event form may offer. Built from the same per-type
   // permission map the server enforces, so a Challenges-only admin is offered
   // Challenges and a workshops admin is not - rather than the old all-or-
@@ -76,9 +83,16 @@ function AdminDashboardPage() {
     return getManageableEventTypes(EVENT_TYPES, {
       manageChallenges: canManageChallenges,
       manageEvents: canManageEvents,
-      managePrograms: canManagePrograms
+      managePrograms: canManagePrograms,
+      manageWorkshops: canManageWorkshops
     });
-  }, [canManageChallenges, canManageEvents, canManagePrograms, isSuperUser]);
+  }, [
+    canManageChallenges,
+    canManageEvents,
+    canManagePrograms,
+    canManageWorkshops,
+    isSuperUser
+  ]);
   // null means unrestricted, which is what an events admin gets: Business
   // Listing, For Sale and Other have no filter button of their own, so naming
   // the buttons explicitly would drop them. An admin holding only the narrower
@@ -98,12 +112,22 @@ function AdminDashboardPage() {
       filters.push('Challenges');
     }
 
+    if (canManageWorkshops) {
+      filters.push('Workshops');
+    }
+
     // Somebody who may see registrations but manages no events at all is a
     // registrar, and their job is every event's registrations. The old
     // fallback handed them Programs only - the narrowest answer to "which
     // events are yours?" for the one person the answer should be "all" for.
     return filters.length ? filters : null;
-  }, [canManageChallenges, canManageEvents, canManagePrograms, isSuperUser]);
+  }, [
+    canManageChallenges,
+    canManageEvents,
+    canManagePrograms,
+    canManageWorkshops,
+    isSuperUser
+  ]);
   const canAddUsers = hasPermission('addUsers');
   const canViewRegistrations = hasPermission('viewRegistrations');
   // registerOthers depends on viewRegistrations, and the dependency is real
@@ -128,7 +152,7 @@ function AdminDashboardPage() {
     // Workshops sits beside Programs rather than inside Retreats/Other
     // Events: it is the guild's second-busiest calendar and was previously
     // one type among three on a tab whose own name hid it.
-    { id: 'workshops', label: 'Workshops', visible: canManageEvents },
+    { id: 'workshops', label: 'Workshops', visible: canManageWorkshops },
     { id: 'events-activities', label: 'Retreats/Other Events', visible: canManageEvents },
     { id: 'challenges', label: 'Challenges', visible: canManageChallenges },
     { id: 'business-listings', label: 'Business Listings', visible: canManageEvents },
@@ -191,7 +215,9 @@ function AdminDashboardPage() {
     ? canManagePrograms
     : activeModule === 'challenges'
       ? canManageChallenges
-      : canManageEvents;
+      : activeModule === 'workshops'
+        ? canManageWorkshops
+        : canManageEvents;
   const eventModuleConfig = {
     programs: {
       title: 'Programs',

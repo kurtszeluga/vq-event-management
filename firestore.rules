@@ -420,6 +420,7 @@ service cloud.firestore {
           'manageEvents',
           'managePrograms',
           'manageChallenges',
+          'manageWorkshops',
           'viewRegistrations',
           'managePayments',
           'addUsers',
@@ -434,6 +435,8 @@ service cloud.firestore {
           || request.resource.data.permissions.managePrograms is bool)
         && (!('manageChallenges' in request.resource.data.permissions)
           || request.resource.data.permissions.manageChallenges is bool)
+        && (!('manageWorkshops' in request.resource.data.permissions)
+          || request.resource.data.permissions.manageWorkshops is bool)
         && (!('addUsers' in request.resource.data.permissions)
           || request.resource.data.permissions.addUsers is bool)
         && request.resource.data.permissions.manageMembershipStatus is bool
@@ -580,6 +583,7 @@ service cloud.firestore {
           'manageEvents',
           'managePrograms',
           'manageChallenges',
+          'manageWorkshops',
           'viewRegistrations',
           'managePayments',
           'addUsers',
@@ -1019,7 +1023,8 @@ service cloud.firestore {
         && validEventRegistrantNames(eventId);
       allow delete: if hasPermission('manageEvents')
         || hasPermission('managePrograms')
-        || hasPermission('manageChallenges');
+        || hasPermission('manageChallenges')
+        || hasPermission('manageWorkshops');
     }
 
     // The link between an event and its Google Sheet, plus the outcome of the
@@ -1038,7 +1043,8 @@ service cloud.firestore {
       allow read: if resource.data.status == 'Published'
         || hasPermission('manageEvents')
         || hasPermission('managePrograms')
-        || hasPermission('manageChallenges');
+        || hasPermission('manageChallenges')
+        || hasPermission('manageWorkshops');
       // Event writes are server-only through /api/admin-manage-event.
       allow create, update, delete: if false;
     }

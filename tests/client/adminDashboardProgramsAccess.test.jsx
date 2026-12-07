@@ -173,7 +173,7 @@ describe('the dashboard header and landing', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText(/^Manage programs, workshops, retreats\/other events, .* and archive\.$/)
+        screen.getByText(/^Manage programs, retreats\/other events, .* and archive\.$/)
       ).toBeInTheDocument();
     });
   });
@@ -283,18 +283,18 @@ describe('the registrations card a Programs admin opens', () => {
 });
 
 describe('an Events-only admin', () => {
-  it('still fetches events and gets the other tabs, but not Programs or Challenges', () => {
+  it('still fetches events and gets the other tabs, but none of the split ones', () => {
     permissions = { manageEvents: true };
 
     render(<AdminDashboardPage />);
 
     expect(subscribeCalled).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: 'Workshops' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retreats/Other Events' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Programs' })).toBeNull();
-    // Challenges has its own permission as of 2026-11-21, so this account no
-    // longer reaches it.
+    // Challenges has its own permission as of 2026-11-21 and Workshops as of
+    // 2026-12-07, so this account no longer reaches either.
     expect(screen.queryByRole('button', { name: 'Challenges' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Workshops' })).toBeNull();
   });
 });
 
@@ -392,5 +392,75 @@ describe('registerOthers without viewRegistrations', () => {
     await openProgramsTab();
 
     expect(eventListProps.canRegisterOthers).toBe(false);
+  });
+});
+
+// Manage Workshops is the third narrow event permission, added so a workshop
+// coordinator can be given the Workshops tab and nothing else. The same two
+// traps the Programs and Challenges splits hit are asserted here rather than
+// trusted: the events subscription has to run for a permission that is not
+// manageEvents, and the registrations card has to be scoped to Workshops.
+describe('a Workshops-only admin', () => {
+  it('fetches events, which every narrow permission has to pass', async () => {
+    permissions = { manageWorkshops: true };
+
+    render(<AdminDashboardPage />);
+
+    await waitFor(() => expect(subscribeCalled).toBeGreaterThan(0));
+  });
+
+  it('gets the Workshops tab and nothing else about events', () => {
+    permissions = { manageWorkshops: true };
+
+    render(<AdminDashboardPage />);
+
+    expect(screen.getByRole('button', { name: 'Workshops' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Programs' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Challenges' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retreats/Other Events' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
+  });
+
+  it('is not told there are no admin modules enabled', () => {
+    permissions = { manageWorkshops: true };
+
+    render(<AdminDashboardPage />);
+
+    expect(screen.queryByText('No Admin Modules Enabled')).toBeNull();
+  });
+
+  it('is described by what it can manage, not by the fixed sentence', async () => {
+    permissions = { manageWorkshops: true };
+
+    render(<AdminDashboardPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Manage workshops.')).toBeInTheDocument();
+    });
+  });
+
+  it('gets a registrations card scoped to Workshops', async () => {
+    permissions = { manageWorkshops: true, viewRegistrations: true };
+
+    render(<AdminDashboardPage />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /Registrations/i }));
+    await waitFor(() => {
+      expect(registrationPanelProps).not.toBeNull();
+    });
+    expect(registrationPanelProps.allowedActivityFilters).toEqual(['Workshops']);
+  });
+
+  // The whole point of the permission for Kurt's plan: a workshop coordinator
+  // signed in on a role mailbox records the walk-ins through the system, so
+  // the seat count and the payment total stay right.
+  it('can register a member once viewRegistrations is there too', async () => {
+    permissions = { manageWorkshops: true, registerOthers: true, viewRegistrations: true };
+
+    render(<AdminDashboardPage />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Workshops' }));
+
+    expect(eventListProps.canRegisterOthers).toBe(true);
   });
 });

@@ -33,6 +33,7 @@ describe('normalizeUserPermissions', () => {
       'managePayments',
       'managePrograms',
       'manageWaitlist',
+      'manageWorkshops',
       'registerOthers',
       'viewRegistrations'
     ]);

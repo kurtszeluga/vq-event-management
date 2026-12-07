@@ -39,7 +39,8 @@ function HomePage() {
   const canReviewMemberships = isSuperUser || hasPermission('manageMembershipStatus');
   const hasAdminDashboardAccess =
     isSuperUser || canAddUsers || hasPermission('manageEvents') || hasPermission('managePrograms')
-    || hasPermission('manageChallenges') || hasPermission('manageMembershipStatus');
+    || hasPermission('manageChallenges') || hasPermission('manageWorkshops')
+    || hasPermission('manageMembershipStatus');
   const [pendingMembershipCount, setPendingMembershipCount] = useState(0);
   const [events, setEvents] = useState([]);
   const [registrations, setRegistrations] = useState([]);

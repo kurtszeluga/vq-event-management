@@ -398,6 +398,7 @@ const USER_PERMISSION_KEYS = [
   'manageEvents',
   'managePrograms',
   'manageChallenges',
+  'manageWorkshops',
   'viewRegistrations',
   'managePayments',
   'addUsers',

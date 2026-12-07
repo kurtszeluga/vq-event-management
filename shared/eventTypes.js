@@ -5,9 +5,9 @@
 // would be a boundary that drifts.
 //
 // Programs is classes and lectures. Challenges is its own permission as of
-// 2026-11-21. Everything else an event can be - Workshop, Retreat, Other -
-// plus the remaining listing types (Business Listing, For Sale, Membership)
-// stays under Manage Events And Activities.
+// 2026-11-21 and Workshops as of 2026-12-07. What is left for Manage Events
+// And Activities is Retreat and Other, plus the listing types (Business
+// Listing, For Sale, Membership) and the archive.
 export const PROGRAM_EVENT_TYPES = [
   'Class (Half Day)',
   'Class (Full Day)',
@@ -19,12 +19,21 @@ export const PROGRAM_EVENT_TYPES = [
 // here rather than by a second string comparison appearing in five files.
 export const CHALLENGE_EVENT_TYPES = ['Challenges'];
 
+// A list of one, for the same reason CHALLENGE_EVENT_TYPES is: the workshops
+// coordinator's scope is a concept, not a string, so a second workshop-like
+// type later joins it here instead of growing a comparison in five files.
+export const WORKSHOP_EVENT_TYPES = ['Workshop'];
+
 export function isProgramEventType(eventType) {
   return PROGRAM_EVENT_TYPES.includes(String(eventType || '').trim());
 }
 
 export function isChallengeEventType(eventType) {
   return CHALLENGE_EVENT_TYPES.includes(String(eventType || '').trim());
+}
+
+export function isWorkshopEventType(eventType) {
+  return WORKSHOP_EVENT_TYPES.includes(String(eventType || '').trim());
 }
 
 // The permission that owns a type. Every type resolves to exactly one, so a
@@ -38,6 +47,10 @@ export function getEventTypePermissionKey(eventType) {
 
   if (isChallengeEventType(eventType)) {
     return 'manageChallenges';
+  }
+
+  if (isWorkshopEventType(eventType)) {
+    return 'manageWorkshops';
   }
 
   return 'manageEvents';

@@ -3,10 +3,12 @@ import test from 'node:test';
 import {
   CHALLENGE_EVENT_TYPES,
   PROGRAM_EVENT_TYPES,
+  WORKSHOP_EVENT_TYPES,
   getEventTypePermissionKey,
   getManageableEventTypes,
   isChallengeEventType,
-  isProgramEventType
+  isProgramEventType,
+  isWorkshopEventType
 } from '../shared/eventTypes.js';
 import { EVENT_TYPES } from '../src/data/eventOptions.js';
 import { USER_PERMISSION_OPTIONS } from '../src/data/userRoles.js';
@@ -62,7 +64,7 @@ test('the event tabs between them cover every type exactly once', () => {
 test('every event type belongs to exactly one permission', () => {
   // The server reads this map to decide what an account may write, so a type
   // resolving to a key nobody can hold would be silently unmanageable.
-  const keys = ['managePrograms', 'manageChallenges', 'manageEvents'];
+  const keys = ['managePrograms', 'manageChallenges', 'manageWorkshops', 'manageEvents'];
 
   for (const type of EVENT_TYPES) {
     assert.ok(
@@ -73,11 +75,36 @@ test('every event type belongs to exactly one permission', () => {
 
   assert.equal(getEventTypePermissionKey('Lecture'), 'managePrograms');
   assert.equal(getEventTypePermissionKey('Challenges'), 'manageChallenges');
-  assert.equal(getEventTypePermissionKey('Workshop'), 'manageEvents');
+  assert.equal(getEventTypePermissionKey('Workshop'), 'manageWorkshops');
   assert.equal(getEventTypePermissionKey('Membership'), 'manageEvents');
   // An unknown type falls to the broad permission rather than to nothing,
   // which is the safe direction: an events admin already holds it.
   assert.equal(getEventTypePermissionKey('Something New'), 'manageEvents');
+});
+
+test('Workshops is a scope of its own', () => {
+  assert.deepEqual(WORKSHOP_EVENT_TYPES, ['Workshop']);
+  assert.equal(isWorkshopEventType('Workshop'), true);
+  assert.equal(isWorkshopEventType('  Workshop  '), true);
+  assert.equal(isWorkshopEventType('workshop'), false);
+  assert.equal(isWorkshopEventType('Retreat'), false);
+  assert.equal(isWorkshopEventType('Class (Full Day)'), false);
+  assert.equal(isWorkshopEventType(''), false);
+  assert.equal(isWorkshopEventType(null), false);
+});
+
+test('a Workshops-only admin may create workshops and nothing else', () => {
+  // The coordinator this was built for registers walk-ins into their own
+  // workshops; everything else on the calendar belongs to somebody else.
+  assert.deepEqual(
+    getManageableEventTypes(EVENT_TYPES, { manageWorkshops: true }),
+    ['Workshop']
+  );
+  // And the broad events permission no longer reaches a workshop, which is
+  // the whole point of splitting it out.
+  assert.ok(
+    !getManageableEventTypes(EVENT_TYPES, { manageEvents: true }).includes('Workshop')
+  );
 });
 
 test('Challenges is a scope of its own', () => {
@@ -119,16 +146,19 @@ test('isProgramEventType is exact, and survives junk', () => {
   assert.equal(isProgramEventType(undefined), false);
 });
 
-test('all three event permissions exist and say which tabs they open', () => {
+test('every event permission exists and says which tabs it opens', () => {
   const programs = USER_PERMISSION_OPTIONS.find((o) => o.key === 'managePrograms');
   const events = USER_PERMISSION_OPTIONS.find((o) => o.key === 'manageEvents');
 
   const challenges = USER_PERMISSION_OPTIONS.find((o) => o.key === 'manageChallenges');
+  const workshops = USER_PERMISSION_OPTIONS.find((o) => o.key === 'manageWorkshops');
 
   assert.ok(programs, 'managePrograms is missing from the permission list');
   assert.ok(challenges, 'manageChallenges is missing from the permission list');
+  assert.ok(workshops, 'manageWorkshops is missing from the permission list');
   assert.match(programs.description, /Programs tab/);
   assert.match(challenges.description, /Challenges tab/);
+  assert.match(workshops.description, /Workshops tab/);
   // The old breadth problem in reverse: this one must say what it no longer
   // covers, or it reads as still including classes and challenges.
   assert.match(events.description, /does NOT include Programs/i);

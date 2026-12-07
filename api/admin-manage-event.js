@@ -352,7 +352,8 @@ function canManageEvents(actorProfile) {
   return actorProfile.role === 'Admin'
     && (actorProfile.permissions?.manageEvents === true
       || actorProfile.permissions?.managePrograms === true
-      || actorProfile.permissions?.manageChallenges === true);
+      || actorProfile.permissions?.manageChallenges === true
+      || actorProfile.permissions?.manageWorkshops === true);
 }
 
 // Event writes are server-only - firestore.rules refuses create/update/delete
@@ -363,8 +364,8 @@ function canManageEvents(actorProfile) {
 // Each event type belongs to exactly one permission
 // (getEventTypePermissionKey), so this asks the same question of every slice
 // rather than special-casing Programs: Programs covers the classes and
-// lectures, Challenges covers challenges, and Manage Events And Activities
-// covers everything else.
+// lectures, Challenges covers challenges, Workshops covers workshops, and
+// Manage Events And Activities covers everything else.
 //
 // Both the submitted type and the stored one are checked. Only the submitted
 // one, and a Programs admin could edit a workshop by labelling it a lecture;

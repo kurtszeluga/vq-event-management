@@ -27,11 +27,12 @@ test('every permission explains itself', () => {
 test('the events permission names every tab it opens', () => {
   const manageEvents = USER_PERMISSION_OPTIONS.find((option) => option.key === 'manageEvents');
 
-  // These six are gated by this single key in AdminDashboardPage. If a seventh
+  // These five are gated by this single key in AdminDashboardPage. If a sixth
   // is ever added there, this test should fail until the wording catches up -
   // the whole point is that the breadth is not guessable from the label.
+  // Workshops left this list on 2026-12-07, when it got a permission of its
+  // own.
   for (const tab of [
-    'Workshops',
     'Retreats/Other Events',
     'Business Listings',
     'For Sale',
@@ -45,8 +46,25 @@ test('the events permission names every tab it opens', () => {
   }
 
   // And must say what it stopped covering, or it reads as still including
-  // them: Programs was split out on 2026-11-20 and Challenges on 2026-11-21.
-  assert.match(manageEvents.description, /does NOT include Programs or Challenges/i);
+  // them: Programs was split out on 2026-11-20, Challenges on 2026-11-21 and
+  // Workshops on 2026-12-07.
+  assert.match(
+    manageEvents.description,
+    /does NOT include Programs, Workshops or Challenges/i
+  );
+  // The tab it no longer opens must not still be listed as one it does.
+  assert.ok(
+    !/the Workshops tab/i.test(manageEvents.description),
+    'the manageEvents description still claims the Workshops tab'
+  );
+});
+
+test('the workshops permission says it is only the Workshops tab', () => {
+  const manageWorkshops = USER_PERMISSION_OPTIONS
+    .find((option) => option.key === 'manageWorkshops');
+
+  assert.ok(manageWorkshops, 'manageWorkshops is missing from the permission list');
+  assert.match(manageWorkshops.description, /Workshops tab/);
 });
 
 test('the challenges permission says it is only the Challenges tab', () => {

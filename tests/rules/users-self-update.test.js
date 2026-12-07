@@ -420,6 +420,50 @@ describe('demoting an admin who holds registerOthers', () => {
       })
     );
   });
+
+  // manageWorkshops was added on 2026-12-07. hasNoAdminPermissions() takes it
+  // for free, but the permissions map is also pinned by keys().hasOnly([...]) -
+  // a list that does have to be edited, and a key missing from it refuses
+  // EVERY write to the profile rather than just the permission. That failure
+  // mode has cost this project a production outage, so the new key gets its
+  // own pair rather than being assumed covered.
+  test('a demotion that leaves manageWorkshops true is refused', async () => {
+    await seedDemotionFixture();
+
+    await assertRefusedOnMerit(
+      updateDoc(doc(superDb(), 'users', DEMOTED_ADMIN_UID), {
+        permissions: {
+          addUsers: false,
+          manageEvents: false,
+          manageMembershipStatus: false,
+          managePayments: false,
+          manageWorkshops: true,
+          registerOthers: false,
+          viewRegistrations: false
+        },
+        role: 'General User'
+      })
+    );
+  });
+
+  test('a demotion carrying manageWorkshops false is accepted', async () => {
+    await seedDemotionFixture();
+
+    await assertSucceeds(
+      updateDoc(doc(superDb(), 'users', DEMOTED_ADMIN_UID), {
+        permissions: {
+          addUsers: false,
+          manageEvents: false,
+          manageMembershipStatus: false,
+          managePayments: false,
+          manageWorkshops: false,
+          registerOthers: false,
+          viewRegistrations: false
+        },
+        role: 'General User'
+      })
+    );
+  });
 });
 
 // A service account is a standing guild mailbox, and the guild wants to be

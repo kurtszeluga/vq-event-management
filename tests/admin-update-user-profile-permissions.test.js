@@ -37,6 +37,7 @@ test('every other existing permission key is still present alongside the new one
     'managePayments',
     'managePrograms',
     'manageWaitlist',
+    'manageWorkshops',
     'registerOthers',
     'viewRegistrations'
   ]);

@@ -46,6 +46,7 @@ function App() {
       || hasPermission('manageEvents')
       || hasPermission('managePrograms')
       || hasPermission('manageChallenges')
+      || hasPermission('manageWorkshops')
       || hasPermission('manageMembershipStatus')
       || hasPermission('viewRegistrations'));
   const showMemberDirectoryLink =
@@ -64,6 +65,7 @@ function App() {
       || hasPermission('manageEvents')
       || hasPermission('managePrograms')
       || hasPermission('manageChallenges')
+      || hasPermission('manageWorkshops')
       || hasPermission('addUsers')
       || hasPermission('viewRegistrations'));
   const currentYear = new Date().getFullYear();

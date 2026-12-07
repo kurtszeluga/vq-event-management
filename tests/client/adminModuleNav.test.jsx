@@ -142,9 +142,13 @@ describe('Manage/Edit module list', () => {
     signInAs({ permissions: ['viewRegistrations', 'manageEvents', 'addUsers'], isSuperUser: true });
     render(<AdminDashboardPage />);
 
+    // Programs, Workshops and Challenges are absent because this stub drives
+    // hasPermission from the list above rather than from isSuperUser, and the
+    // account does not hold their keys - the real hasPermission answers true
+    // for every key to a Super User. Workshops joined that set on 2026-12-07,
+    // when it split out of Manage Events And Activities.
     const list = document.getElementById('admin-module-list');
     expect([...list.querySelectorAll('button')].map((button) => button.textContent)).toEqual([
-      'Workshops',
       'Retreats/Other Events',
       'Business Listings',
       'For Sale',
