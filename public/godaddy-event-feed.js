@@ -863,6 +863,26 @@
     });
   }
 
+  // How many seats are taken by people the feed should call registered.
+  //
+  // manualSignupCount is the rows a coordinator typed into the event's own
+  // Google Sheet, for people who signed up at the door or by post. They are
+  // counted as registered rather than shown apart: a member has no use for the
+  // difference, and a card reading Registered 2 beside Open 18 of 20 on an
+  // event with ten people in it is worse than wrong, it is misleading. The
+  // app's own admin lists keep the two apart, where the difference is
+  // somebody's job.
+  //
+  // The figure is as fresh as the event's last sheet sync. The seat itself is
+  // refused by the server, which reads the sheet as it stands, so a card that
+  // is a row behind can never actually sell a seat that is gone.
+  function getRegisteredCount(event) {
+    const online = Number(event.registeredCount || 0);
+    const fromSheet = Math.trunc(Number(event.manualSignupCount || 0));
+
+    return online + (fromSheet > 0 ? fromSheet : 0);
+  }
+
   function getRegistrationAvailability(event) {
     if (event.capacityUnlimited) {
       return { isFull: false, label: 'Unlimited' };
@@ -874,7 +894,7 @@
       return { isFull: false, label: 'Seats available' };
     }
 
-    const seatHoldingCount = Number(event.registeredCount || 0)
+    const seatHoldingCount = getRegisteredCount(event)
       + Number(event.pendingPaymentCount || 0)
       + Number(event.heldCount || 0);
 
@@ -891,7 +911,7 @@
   }
 
   function getRegistrationStats(event) {
-    const registered = Number(event.registeredCount || 0);
+    const registered = getRegisteredCount(event);
     const pendingPayment = Number(event.pendingPaymentCount || 0);
     const waitlisted = Number(event.waitlistedCount || 0);
     const held = Number(event.heldCount || 0);
@@ -927,7 +947,7 @@
   // Waitlisted join them only when non-zero, which is what clears the noise
   // from the old always-five-pill row without dropping data anyone needs.
   function buildSeatMeterMarkup(event) {
-    const registered = Number(event.registeredCount || 0);
+    const registered = getRegisteredCount(event);
     const pendingPayment = Number(event.pendingPaymentCount || 0);
     const waitlisted = Number(event.waitlistedCount || 0);
     const held = Number(event.heldCount || 0);
