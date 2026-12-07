@@ -686,3 +686,76 @@ describe('a cash/check event that collects at the door', () => {
     assert.match(source, /paymentMethod: collectedPayment\?\.method \|\| '',/);
   });
 });
+
+// Admin-initiated registration for somebody the guild has no record for - the
+// walk-in a coordinator takes at the door. Refused outright until 2026-12-07.
+describe('an admin registering somebody not in the system', () => {
+  test('the membership-record gate does not apply to them', () => {
+    // The gate's message tells the registrant to contact an administrator,
+    // which for an admin standing in front of the person is nobody but them.
+    // They ARE the membership check.
+    assertRefused(
+      () => validateRegistrationEligibility(OPEN_EVENT, {
+        adminRegistration: false,
+        membershipStatus: 'Unknown',
+        profile: null,
+        profileStatus: '',
+        requireMembershipCheck: true
+      }),
+      403
+    );
+
+    assertAllowed(() => validateRegistrationEligibility(OPEN_EVENT, {
+      adminRegistration: true,
+      membershipStatus: 'Unknown',
+      profile: null,
+      profileStatus: '',
+      requireMembershipCheck: true
+    }));
+  });
+
+  test('the flag opens no other gate', () => {
+    // It must not become a way past the registration window, an unpublished
+    // event, or the reactivation confirmation - only the one gate above.
+    assertRefused(
+      () => validateRegistrationEligibility(
+        { ...OPEN_EVENT, status: 'Draft' },
+        {
+          adminRegistration: true,
+          membershipStatus: 'Active',
+          profile: { id: 'user-1' },
+          profileStatus: 'Active',
+          requireMembershipCheck: false
+        }
+      ),
+      404
+    );
+
+    assertRefused(
+      () => validateRegistrationEligibility(OPEN_EVENT, {
+        adminRegistration: true,
+        membershipStatus: 'Active',
+        profile: { id: 'user-1' },
+        profileStatus: 'Archived',
+        reactivateProfile: false,
+        requireMembershipCheck: false
+      }),
+      400
+    );
+  });
+
+  test('it still cannot register a service account', () => {
+    // The two changes landed together, so this pins that the walk-in path did
+    // not become the way round the role-mailbox rule.
+    assertRefused(
+      () => validateRegistrationEligibility(OPEN_EVENT, {
+        adminRegistration: true,
+        membershipStatus: 'Active',
+        profile: { id: 'user-2', profileTags: ['serviceAccount'] },
+        profileStatus: 'Active',
+        requireMembershipCheck: false
+      }),
+      403
+    );
+  });
+});

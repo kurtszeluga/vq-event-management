@@ -198,14 +198,17 @@ export default async function handler(request, response) {
       return;
     }
 
-    // v1 scope: admin-initiated registration only ever targets an existing,
-    // already-matched member picked from the directory - never an unmatched
-    // walk-in. This also sidesteps whether an admin may accept membership
-    // terms on a stranger's behalf, since that path is never reached.
-    if (isAdminRegister && !payload.profileUserId) {
-      response.status(400).json({ error: 'Select a member profile before registering on their behalf.' });
-      return;
-    }
+    // An admin registration with no profileUserId is the walk-in a coordinator
+    // takes at the door: somebody the guild has no record for yet. v1 refused
+    // it outright, which left the coordinators no way to record one at all -
+    // the whole point of putting them on the system rather than on paper.
+    //
+    // The question that refusal sidestepped - whether an admin may accept the
+    // guild's terms on a stranger's behalf - is answered in
+    // createRegistration instead, where the event type is known: no, so a
+    // Membership signup still has to be completed by the member. Everything
+    // else needs only a name and an email, which getContactDetailsError above
+    // already requires.
 
     const authorization = isAdminRegister
       ? await authorizeAdminRegistrationRequest(request, db, app.options.projectId)
@@ -936,6 +939,7 @@ async function createRegistration(db, payload, authorization) {
     }
 
     validateRegistrationEligibility(event, {
+      adminRegistration: authorization.kind === 'admin',
       membershipStatus,
       profile,
       profileStatus,
@@ -1081,6 +1085,16 @@ async function createRegistration(db, payload, authorization) {
     // Checked here as well as in the browser. The browser's copy is what makes
     // the form usable; this is what makes the answers trustworthy, since the
     // request can be made without it.
+    // Joining the guild means accepting its terms, and an admin cannot accept
+    // them for somebody who is not there - the member-facing signup verifies
+    // the address by emailed code for the same reason. So the walk-in path
+    // stops at Membership, and says where to go instead. Recording dues for a
+    // member the guild DOES have a profile for is a different case and is
+    // unaffected.
+    if (membershipRegistration && authorization.kind === 'admin' && !payload.profileUserId) {
+      throw httpError(400, 'A membership signup has to be completed by the person joining, so the terms are accepted by them. Send them the membership link, or pick their existing profile if the guild already has one.');
+    }
+
     if (membershipRegistration && !payload.termsAccepted) {
       throw httpError(400, 'You must agree to the Guild terms and conditions before signing up.');
     }
@@ -1497,6 +1511,7 @@ async function beginSquarePaymentReservation(db, payload, authorization) {
     }
 
     validateRegistrationEligibility(event, {
+      adminRegistration: authorization.kind === 'admin',
       membershipStatus,
       profile,
       profileStatus,
@@ -1704,7 +1719,14 @@ async function findUserProfileByEmail(db, email) {
 
 export function validateRegistrationEligibility(
   event,
-  { membershipStatus, profile, profileStatus, reactivateProfile, requireMembershipCheck = true }
+  {
+    adminRegistration = false,
+    membershipStatus,
+    profile,
+    profileStatus,
+    reactivateProfile,
+    requireMembershipCheck = true
+  }
 ) {
   if (!isEventVisible(event)) {
     throw httpError(404, 'This event is not currently available.');
@@ -1777,7 +1799,12 @@ export function validateRegistrationEligibility(
   // An event that ALLOWS non-members never reaches this line, and no profile
   // is created for those: there is nothing to assume about who registers for
   // an open event.
-  if (!profile && requireMembershipCheck) {
+  // An admin registering a walk-in IS the membership check - they are standing
+  // in front of the person. The message below is written for a self-registrant
+  // and tells an admin to contact an administrator, which is nobody but them.
+  // The gate is off in production anyway; this is so turning it on does not
+  // quietly take the walk-in path away again.
+  if (!profile && requireMembershipCheck && !adminRegistration) {
     throw httpError(403, 'We could not find a Guild membership record for this email address. Guild membership is required to register. Please contact an administrator for assistance.');
   }
 

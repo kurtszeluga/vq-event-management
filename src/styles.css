@@ -4610,6 +4610,15 @@ div.csv-preview-warning {
   padding: 12px;
 }
 
+/* The "you already have a profile for that address" box in the admin
+   registration panel: the notice and the button that acts on it, stacked, so
+   the button does not run on from the end of a sentence. */
+.admin-register-member-match {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
 .not-found {
   display: grid;
   gap: 14px;

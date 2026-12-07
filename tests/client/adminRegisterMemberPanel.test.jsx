@@ -134,7 +134,11 @@ describe('rendering', () => {
     renderPanel();
 
     await user.type(screen.getByLabelText('Search Members'), 'zzzzz');
-    expect(screen.getByText('No members found.')).toBeInTheDocument();
+    // Names the way out as well as the dead end, since an empty search is the
+    // moment an admin finds out the person is not in the system.
+    expect(
+      screen.getByText('No members found. If they are not in the system, enter them below.')
+    ).toBeInTheDocument();
   });
 });
 
@@ -783,5 +787,157 @@ describe('when the member already has a registration', () => {
     await searchAndSelect(user, 'ada', 'Ada Lovelace');
 
     expect(screen.getByText(/requires online card payment/)).toBeInTheDocument();
+  });
+});
+
+// Reported 2026-12-07: an admin could only register somebody the guild
+// already had a profile for, so a walk-in at the door could not be recorded
+// at all - which is the case the coordinators were given these accounts for.
+describe('registering somebody not in the system', () => {
+  async function startNewPerson(user) {
+    await user.click(screen.getByRole('button', { name: 'Register Someone Not In The System' }));
+  }
+
+  async function fillNewPerson(user, { email = 'walkin@example.com', first = 'Wanda', last = 'Walkin', phone = '' } = {}) {
+    await user.type(screen.getByLabelText('First Name *'), first);
+    await user.type(screen.getByLabelText('Last Name *'), last);
+    await user.type(screen.getByLabelText('Email *'), email);
+
+    if (phone) {
+      await user.type(screen.getByLabelText('Phone'), phone);
+    }
+  }
+
+  it('is offered without searching first', () => {
+    renderPanel();
+
+    // A coordinator at the door already knows the person is new; making them
+    // type a name into a search box to be told so is a step for nothing.
+    expect(
+      screen.getByRole('button', { name: 'Register Someone Not In The System' })
+    ).toBeInTheDocument();
+  });
+
+  it('sends no profileUserId, which is what marks it as a walk-in', async () => {
+    const user = userEvent.setup();
+    createAdminRegistration.mockResolvedValue({ status: 'Registered' });
+    renderPanel();
+
+    await startNewPerson(user);
+    await fillNewPerson(user, { phone: '9195559999' });
+    await user.click(screen.getByRole('button', { name: 'Register This Person' }));
+
+    await waitFor(() => expect(createAdminRegistration).toHaveBeenCalled());
+
+    const [payload] = createAdminRegistration.mock.calls[0];
+
+    expect('profileUserId' in payload).toBe(false);
+    expect(payload.email).toBe('walkin@example.com');
+    expect(payload.name).toBe('Wanda Walkin');
+    expect(payload.phone).toBe('9195559999');
+  });
+
+  it('sends no profileUpdates, so a matched profile is never rewritten', async () => {
+    const user = userEvent.setup();
+    createAdminRegistration.mockResolvedValue({ status: 'Registered' });
+    renderPanel();
+
+    await startNewPerson(user);
+    await fillNewPerson(user);
+    await user.click(screen.getByRole('button', { name: 'Register This Person' }));
+
+    await waitFor(() => expect(createAdminRegistration).toHaveBeenCalled());
+
+    // The whole reason the details are sent as name/email/phone rather than as
+    // profileUpdates: a typed address can turn out to match a profile the
+    // guild already holds, and profileUpdates would rewrite that person's name
+    // and phone from this form.
+    const [payload] = createAdminRegistration.mock.calls[0];
+
+    expect('profileUpdates' in payload).toBe(false);
+  });
+
+  it('requires a name and a valid email, but not a phone', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+
+    await startNewPerson(user);
+
+    const submit = screen.getByRole('button', { name: 'Register This Person' });
+
+    expect(submit).toBeDisabled();
+
+    await user.type(screen.getByLabelText('First Name *'), 'Wanda');
+    expect(submit).toBeDisabled();
+
+    await user.type(screen.getByLabelText('Last Name *'), 'Walkin');
+    expect(submit).toBeDisabled();
+
+    await user.type(screen.getByLabelText('Email *'), 'not-an-address');
+    expect(submit).toBeDisabled();
+
+    await user.type(screen.getByLabelText('Email *'), '@example.com');
+    // Still no phone, deliberately: a gap worth having, not a reason the
+    // registration cannot exist. Same rule as a picked member's profile.
+    expect(submit).toBeEnabled();
+  });
+
+  it('points at the existing profile when the address is already known', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+
+    await startNewPerson(user);
+    await fillNewPerson(user, { email: 'ada@example.com', first: 'Ada', last: 'L' });
+
+    expect(screen.getByText(/already has a profile for that address/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Use That Profile' }));
+
+    // Switched to the real member, so the account-status and phone checks come
+    // with it and the registration lands on their record.
+    expect(screen.getByText('ada@example.com')).toBeInTheDocument();
+    expect(screen.queryByLabelText('First Name *')).toBeNull();
+  });
+
+  it('refuses a walk-in who already has an active registration', async () => {
+    const user = userEvent.setup();
+    renderPanel({
+      existingRegistrations: [
+        { email: 'walkin@example.com', eventId: 'event-1', id: 'reg-1', status: 'Registered' }
+      ]
+    });
+
+    await startNewPerson(user);
+    await fillNewPerson(user);
+
+    expect(screen.getByText(/already has an active registration/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Register This Person' })).toBeDisabled();
+  });
+
+  it('is not offered on a membership signup', () => {
+    // An admin cannot accept the guild's terms for somebody who is not there,
+    // which is the one thing the old "pick an existing profile" rule was
+    // protecting. The server refuses it too.
+    renderPanel({ event: { ...FREE_EVENT, eventType: 'Membership', id: 'event-5', title: 'Membership' } });
+
+    expect(screen.queryByRole('button', { name: 'Register Someone Not In The System' })).toBeNull();
+    expect(screen.getByText(/has to be completed by the person joining/i)).toBeInTheDocument();
+  });
+});
+
+describe('a walk-in whose address matches an unusable profile', () => {
+  it('reports the profile problem rather than letting the server word it', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(screen.getByRole('button', { name: 'Register Someone Not In The System' }));
+    await user.type(screen.getByLabelText('First Name *'), 'Ivy');
+    await user.type(screen.getByLabelText('Last Name *'), 'Inactive');
+    await user.type(screen.getByLabelText('Email *'), 'inactive@example.com');
+
+    // The server would say "Please confirm whether you want to reactivate the
+    // matched profile", which is written for somebody reactivating their own.
+    expect(screen.getByText(/Reactivate them via User Controls/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Register This Person' })).toBeDisabled();
   });
 });

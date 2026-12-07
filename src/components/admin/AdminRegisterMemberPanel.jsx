@@ -15,6 +15,7 @@ import {
   getRegistrationUnavailableReason,
   isPaidEvent as getIsPaidEvent
 } from '../../utils/registrationEligibility.js';
+import { isMembershipEvent } from '../../../shared/membershipDues.js';
 
 const MAX_VISIBLE_RESULTS = 8;
 const ACTIVE_REGISTRATION_STATUSES = ['Pending Payment', 'Registered', 'Waitlisted'];
@@ -46,6 +47,16 @@ function AdminRegisterMemberPanel({
 }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedMember, setSelectedMember] = useState(initialMember);
+  // The walk-in path: somebody the guild has no record for yet, whose details
+  // the coordinator types in rather than picks. Kept apart from
+  // selectedMember rather than faked as one, because every read-only
+  // "pulled from their profile" rule below applies to a picked member and to
+  // none of this.
+  const [addingNewPerson, setAddingNewPerson] = useState(false);
+  const [newFirstName, setNewFirstName] = useState('');
+  const [newLastName, setNewLastName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPhone, setNewPhone] = useState('');
   const [duplicateRegistration, setDuplicateRegistration] = useState(null);
   const [cashCheckOverride, setCashCheckOverride] = useState(false);
   const [paymentReceived, setPaymentReceived] = useState(false);
@@ -61,6 +72,7 @@ function AdminRegisterMemberPanel({
   useEffect(() => {
     if (open) {
       setSelectedMember(initialMember);
+      setAddingNewPerson(false);
     }
   }, [initialMember, open]);
 
@@ -74,6 +86,45 @@ function AdminRegisterMemberPanel({
   const unsupported = eventIsPaid && !cashCheckAccepted;
   const profileIssue = getProfileIssue(selectedMember);
   const profileWarning = getProfileWarning(selectedMember);
+  // Joining the guild means accepting its terms, which an admin cannot do for
+  // somebody who is not there - so the walk-in path stops at Membership. The
+  // server refuses it too. Recording dues for a member the guild already has
+  // a profile for is a different case and still works.
+  const isMembershipSignup = isMembershipEvent(event || {});
+  const newPersonEmail = normalizeEmail(newEmail);
+  // Typed an address the guild already holds. The server would attach the
+  // registration to that profile anyway rather than make a second one, but
+  // going through the profile is better: it brings the account-status and
+  // duplicate checks with it, and it is how the admin finds out the person is
+  // not a stranger after all.
+  const matchedExistingProfile = useMemo(() => {
+    if (!addingNewPerson || !newPersonEmail) {
+      return null;
+    }
+
+    return (users || []).find((member) => normalizeEmail(member.email) === newPersonEmail) || null;
+  }, [addingNewPerson, newPersonEmail, users]);
+  const newPersonDuplicate = useMemo(() => {
+    if (!addingNewPerson || !newPersonEmail) {
+      return null;
+    }
+
+    return findActiveRegistration(existingRegistrations, { email: newPersonEmail });
+  }, [addingNewPerson, existingRegistrations, newPersonEmail]);
+  const activeDuplicate = duplicateRegistration || newPersonDuplicate;
+  const newPersonIssue = getNewPersonIssue({
+    addingNewPerson,
+    email: newEmail,
+    firstName: newFirstName,
+    lastName: newLastName
+  })
+    // A typed address matching an archived or inactive profile would be
+    // refused by the server with "Please confirm whether you want to
+    // reactivate the matched profile" - wording written for a self-registrant
+    // choosing to reactivate their own, which says nothing to an admin who is
+    // shown no such choice here. getProfileIssue has the version aimed at
+    // them, so the matched profile's own problem is reported instead.
+    || getProfileIssue(matchedExistingProfile);
   // Only offered when the registration will actually hold a seat - a full
   // event goes to the waitlist instead, and collecting payment for a spot
   // that isn't secured yet doesn't make sense until the member is promoted.
@@ -92,6 +143,11 @@ function AdminRegisterMemberPanel({
   function resetForm() {
     setSearchTerm('');
     setSelectedMember(null);
+    setAddingNewPerson(false);
+    setNewFirstName('');
+    setNewLastName('');
+    setNewEmail('');
+    setNewPhone('');
     setDuplicateRegistration(null);
     setCashCheckOverride(false);
     setPaymentReceived(false);
@@ -108,14 +164,29 @@ function AdminRegisterMemberPanel({
 
   function handleSelectMember(member) {
     setSelectedMember(member);
+    setAddingNewPerson(false);
     setSearchTerm('');
     setDuplicateRegistration(findActiveRegistration(existingRegistrations, member));
     setCashCheckOverride(false);
     setFormError('');
   }
 
+  function handleStartNewPerson() {
+    setSelectedMember(null);
+    setDuplicateRegistration(null);
+    setAddingNewPerson(true);
+    setSearchTerm('');
+    setCashCheckOverride(false);
+    setFormError('');
+  }
+
   function handleChangeMember() {
     setSelectedMember(null);
+    setAddingNewPerson(false);
+    setNewFirstName('');
+    setNewLastName('');
+    setNewEmail('');
+    setNewPhone('');
     setDuplicateRegistration(null);
     setCashCheckOverride(false);
     setPaymentReceived(false);
@@ -128,13 +199,23 @@ function AdminRegisterMemberPanel({
     event_.preventDefault();
     setFormError('');
 
-    if (!selectedMember) {
-      setFormError('Search for and select a member to register.');
+    if (!selectedMember && !addingNewPerson) {
+      setFormError('Search for and select a member to register, or enter somebody who is not in the system yet.');
       return;
     }
 
-    if (duplicateRegistration) {
-      setFormError('This member already has an active registration for this event.');
+    if (activeDuplicate) {
+      setFormError('This person already has an active registration for this event.');
+      return;
+    }
+
+    if (addingNewPerson && newPersonIssue) {
+      setFormError(newPersonIssue);
+      return;
+    }
+
+    if (addingNewPerson && isMembershipSignup) {
+      setFormError('A membership signup has to be completed by the person joining, so the terms are accepted by them.');
       return;
     }
 
@@ -183,17 +264,29 @@ function AdminRegisterMemberPanel({
     setSubmitting(true);
 
     try {
+      // No profileUpdates on either path, deliberately. This form registers
+      // somebody for an event; it does not edit a profile. On the walk-in
+      // path that matters more than it looks: a typed address can turn out to
+      // match a profile the guild already holds, and profileUpdates would
+      // then rewrite that person's name and phone from this form.
+      //
+      // The name is sent as one string, which the server splits for the
+      // profile it creates - the same route a member-facing signup takes.
       const result = await createAdminRegistration({
         allowCashCheckOverride: canOverrideCashCheck && cashCheckOverride,
-        email: selectedMember.email || '',
+        email: addingNewPerson ? newPersonEmail : (selectedMember.email || ''),
         eventId: event.id,
         idempotencyKey: idempotencyKeyRef.current,
-        name: buildDisplayName(getProfileFirstName(selectedMember), getProfileLastName(selectedMember)),
+        name: addingNewPerson
+          ? buildDisplayName(newFirstName.trim(), newLastName.trim())
+          : buildDisplayName(getProfileFirstName(selectedMember), getProfileLastName(selectedMember)),
         paymentPreference: eventIsPaid && cashCheckAccepted ? 'cash-check-later' : '',
         paymentReceived: showPaymentReceivedPrompt && paymentReceived,
         paymentReceivedMethod: showPaymentReceivedPrompt && paymentReceived ? paymentReceivedMethod : '',
-        phone: selectedMember.phone || '',
-        profileUserId: selectedMember.userId || selectedMember.id
+        phone: addingNewPerson ? newPhone.trim() : (selectedMember.phone || ''),
+        // Left out entirely on the walk-in path: its absence is what tells
+        // the server this is somebody with no record yet.
+        ...(addingNewPerson ? {} : { profileUserId: selectedMember.userId || selectedMember.id })
       });
 
       resetForm();
@@ -208,7 +301,9 @@ function AdminRegisterMemberPanel({
 
   const selectedMemberDisplayName = selectedMember
     ? buildDisplayName(getProfileFirstName(selectedMember), getProfileLastName(selectedMember)) || selectedMember.email
-    : '';
+    : (addingNewPerson
+      ? buildDisplayName(newFirstName.trim(), newLastName.trim()) || newEmail.trim()
+      : '');
 
   // Mirrors the member-facing page: no form at all when the event cannot take
   // registrations, and the reason is named. The server has always refused
@@ -271,7 +366,7 @@ function AdminRegisterMemberPanel({
           </div>
         </div>
         <form onSubmit={handleSubmit}>
-          {!selectedMember ? (
+          {!selectedMember && !addingNewPerson ? (
             <>
               <label>
                 <span>Search Members</span>
@@ -308,17 +403,42 @@ function AdminRegisterMemberPanel({
                       ) : null}
                     </>
                   ) : (
-                    <p className="form-help">No members found.</p>
+                    <p className="form-help">
+                      No members found. If they are not in the system, enter them below.
+                    </p>
                   )}
                 </div>
               ) : null}
+              {/* Offered without searching first, not only after a search
+                  comes up empty: a coordinator at the door already knows the
+                  person is new, and making them type a name into a search box
+                  to be told so is a step for nothing.
+
+                  Not offered on a Membership signup - see isMembershipSignup. */}
+              {isMembershipSignup ? (
+                <p className="form-help">
+                  Only a member the guild already has a profile for can be signed up here. A new
+                  membership has to be completed by the person joining, so the terms are accepted
+                  by them - send them the membership link instead.
+                </p>
+              ) : (
+                <div className="form-actions">
+                  <button
+                    className="button-link button-reset secondary-action"
+                    type="button"
+                    onClick={handleStartNewPerson}
+                  >
+                    Register Someone Not In The System
+                  </button>
+                </div>
+              )}
             </>
           ) : (
             <>
               <div className="admin-register-member-selected">
                 <div>
-                  <strong>{selectedMemberDisplayName}</strong>
-                  <span>{selectedMember.email}</span>
+                  <strong>{selectedMemberDisplayName || 'Somebody not in the system'}</strong>
+                  <span>{addingNewPerson ? (newEmail.trim() || 'No email yet') : selectedMember.email}</span>
                 </div>
                 <button
                   className="button-link button-reset secondary-action compact-action"
@@ -329,40 +449,124 @@ function AdminRegisterMemberPanel({
                   Change
                 </button>
               </div>
-              {duplicateRegistration ? (
+              {activeDuplicate ? (
                 <p className="form-error">
-                  {selectedMemberDisplayName} already has an active registration for this event
-                  (status: {duplicateRegistration.status}). Their membership status is a separate
-                  thing and changing it does not clear this - refund or cancel that registration
-                  to sign them up again, or use Change to pick a different member.
+                  {selectedMemberDisplayName || 'This person'} already has an active registration
+                  for this event (status: {activeDuplicate.status}). Their membership status is a
+                  separate thing and changing it does not clear this - refund or cancel that
+                  registration to sign them up again, or use Change to pick somebody else.
                 </p>
               ) : null}
-              <dl className="registration-detail-grid">
-                <div className="registration-detail-item">
-                  <dt>Phone</dt>
-                  <dd>{formatPhoneNumber(selectedMember.phone || '') || 'Not set'}</dd>
-                </div>
-                <div className="registration-detail-item">
-                  <dt>Account Status</dt>
-                  <dd>{getDisplayAccountStatus(selectedMember)}</dd>
-                </div>
-                <div className="registration-detail-item">
-                  <dt>Membership Status</dt>
-                  <dd>{getDisplayMembershipStatus(selectedMember)}</dd>
-                </div>
-              </dl>
-              <p className="form-help">
-                This is pulled from {selectedMemberDisplayName || 'the member'}'s profile and cannot
-                be edited here. Update it via User Controls first if it needs to change.
-              </p>
-              {profileIssue && !duplicateRegistration ? (
-                <p className="form-error">{profileIssue}</p>
-              ) : null}
-              {/* .form-notice, not .form-error: something is worth doing, but
-                  nothing has gone wrong and the Register button stays live. */}
-              {profileWarning && !duplicateRegistration ? (
-                <p className="form-notice">{profileWarning}</p>
-              ) : null}
+              {addingNewPerson ? (
+                <>
+                  {/* Typed here rather than read off a profile, because there
+                      is no profile to read - this is the one path in this form
+                      where the admin is the source of the details. A
+                      members-only event turns what they type into a profile
+                      (the server does it, in the same transaction as the
+                      registration); an event that allows non-members records
+                      a guest registration and creates nothing. */}
+                  <div className="form-grid">
+                    <label>
+                      <span>First Name *</span>
+                      <input
+                        autoFocus
+                        disabled={submitting}
+                        onChange={(inputEvent) => setNewFirstName(inputEvent.target.value)}
+                        value={newFirstName}
+                      />
+                    </label>
+                    <label>
+                      <span>Last Name *</span>
+                      <input
+                        disabled={submitting}
+                        onChange={(inputEvent) => setNewLastName(inputEvent.target.value)}
+                        value={newLastName}
+                      />
+                    </label>
+                    <label>
+                      <span>Email *</span>
+                      <input
+                        disabled={submitting}
+                        onChange={(inputEvent) => setNewEmail(inputEvent.target.value)}
+                        type="email"
+                        value={newEmail}
+                      />
+                    </label>
+                    <label>
+                      <span>Phone</span>
+                      <input
+                        disabled={submitting}
+                        onChange={(inputEvent) => setNewPhone(inputEvent.target.value)}
+                        value={newPhone}
+                      />
+                    </label>
+                  </div>
+                  <p className="form-help">
+                    The email is how the guild recognises them next time, so it is required even
+                    though nothing is sent from here. A phone number is worth having - the guild
+                    rings people about waitlist seats - but it is not required.
+                  </p>
+                  {matchedExistingProfile && !activeDuplicate ? (
+                    <div className="form-notice admin-register-member-match">
+                      <span>
+                        The guild already has a profile for that address
+                        {buildDisplayName(
+                          getProfileFirstName(matchedExistingProfile),
+                          getProfileLastName(matchedExistingProfile)
+                        )
+                          ? ` (${buildDisplayName(
+                            getProfileFirstName(matchedExistingProfile),
+                            getProfileLastName(matchedExistingProfile)
+                          )})`
+                          : ''}. Use it instead, so this registration goes on their record rather
+                        than reading as a stranger with the same address.
+                      </span>
+                      <button
+                        className="button-link button-reset secondary-action compact-action"
+                        disabled={submitting}
+                        type="button"
+                        onClick={() => handleSelectMember(matchedExistingProfile)}
+                      >
+                        Use That Profile
+                      </button>
+                    </div>
+                  ) : null}
+                  {newPersonIssue && !activeDuplicate ? (
+                    <p className="form-error">{newPersonIssue}</p>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <dl className="registration-detail-grid">
+                    <div className="registration-detail-item">
+                      <dt>Phone</dt>
+                      <dd>{formatPhoneNumber(selectedMember.phone || '') || 'Not set'}</dd>
+                    </div>
+                    <div className="registration-detail-item">
+                      <dt>Account Status</dt>
+                      <dd>{getDisplayAccountStatus(selectedMember)}</dd>
+                    </div>
+                    <div className="registration-detail-item">
+                      <dt>Membership Status</dt>
+                      <dd>{getDisplayMembershipStatus(selectedMember)}</dd>
+                    </div>
+                  </dl>
+                  <p className="form-help">
+                    This is pulled from {selectedMemberDisplayName || 'the member'}'s profile and
+                    cannot be edited here. Update it via User Controls first if it needs to change.
+                  </p>
+                  {profileIssue && !activeDuplicate ? (
+                    <p className="form-error">{profileIssue}</p>
+                  ) : null}
+                  {/* .form-notice, not .form-error: something is worth doing,
+                      but nothing has gone wrong and the Register button stays
+                      live. */}
+                  {profileWarning && !activeDuplicate ? (
+                    <p className="form-notice">{profileWarning}</p>
+                  ) : null}
+                </>
+              )}
               {canOverrideCashCheck ? (
                 <label className="checkbox-label">
                   <input
@@ -383,7 +587,7 @@ function AdminRegisterMemberPanel({
                   gave no clue which one was actually stopping the submit -
                   and this one is clearable by ticking the override, while
                   the duplicate is not. */}
-              {unsupported && !duplicateRegistration ? (
+              {unsupported && !activeDuplicate ? (
                 <p className="form-error">
                   This event requires online card payment, which admin-initiated registration does
                   not support unless the override above is checked. Check it to accept cash or
@@ -459,13 +663,17 @@ function AdminRegisterMemberPanel({
                   disabled={
                     submitting
                     || unsupported
-                    || Boolean(duplicateRegistration)
+                    || Boolean(activeDuplicate)
                     || Boolean(profileIssue)
+                    || Boolean(newPersonIssue)
+                    || (addingNewPerson && isMembershipSignup)
                     || (showPaymentReceivedPrompt && paymentReceived && !paymentReceivedMethod)
                   }
                   type="submit"
                 >
-                  {submitting ? 'Registering...' : 'Register Member'}
+                  {submitting
+                    ? 'Registering...'
+                    : (addingNewPerson ? 'Register This Person' : 'Register Member')}
                 </button>
                 <button
                   className="button-link button-reset secondary-action"
@@ -496,6 +704,37 @@ function AdminRegisterMemberPanel({
       />
     </>
   );
+}
+
+// What stops the walk-in path submitting. Deliberately short: a name and an
+// email. The email is required because it is the only durable handle on this
+// person - findUserProfileByEmail matches on it, so it is what recognises them
+// next time and what stops a second profile being made for them. Nothing is
+// sent to it from here.
+//
+// The phone is not required, for the same reason it does not block a picked
+// member: a gap worth having, not a reason the registration cannot exist. See
+// getProfileWarning.
+function getNewPersonIssue({ addingNewPerson, email, firstName, lastName }) {
+  if (!addingNewPerson) {
+    return '';
+  }
+
+  if (!firstName?.trim() || !lastName?.trim()) {
+    return 'Enter a first and last name for the person being registered.';
+  }
+
+  const trimmedEmail = String(email || '').trim();
+
+  if (!trimmedEmail) {
+    return 'Enter an email address for the person being registered.';
+  }
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+    return 'Enter a valid email address for the person being registered.';
+  }
+
+  return '';
 }
 
 // Mirrors create-registration.js's alreadyRegistered check (same status list,
