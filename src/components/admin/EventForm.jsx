@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { MAX_EVENT_IMAGES } from '../../../shared/eventImages.js';
 import { isListingEventType } from '../../../shared/eventListing.js';
 import {
+  getGuildDateTimeLocalValue,
   getRegistrationListingConflicts,
   isRegistrationWindowInverted
 } from '../../../shared/registrationWindow.js';
@@ -2274,7 +2275,11 @@ export function validateEventForm(form) {
 // stale value then held the registration-open date hostage through the
 // alignment below.
 export function stampNowDates(form, { defaultCloseAt = '' } = {}) {
-  const now = toDateTimeLocalValue(new Date());
+  // The guild's clock, not the admin's laptop's. These fields are read back
+  // through parseGuildDateTime, so a browser in another zone used to stamp a
+  // date the rest of the system disagreed with - see
+  // getGuildDateTimeLocalValue in shared/registrationWindow.js.
+  const now = getGuildDateTimeLocalValue();
   const next = { ...form };
 
   if (next.listingMode === 'now') {

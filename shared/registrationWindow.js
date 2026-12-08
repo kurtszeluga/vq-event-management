@@ -256,3 +256,38 @@ export function getRegistrationListingConflicts(event, options = {}) {
 
   return conflicts;
 }
+
+// "Now" in the guild's own zone, as a datetime-local string.
+//
+// Every other reader of these fields parses them with parseGuildDateTime,
+// which interprets a bare "2026-12-07T19:30" as Eastern. Stamping one from
+// the browser's own clock therefore only agreed with the rest of the system
+// while the browser happened to sit in Eastern. From an admin travelling
+// east - or from CI, which runs in UTC - "list this Now" wrote tomorrow's
+// guild date and the event stayed invisible until it arrived.
+//
+// Built from formatToParts rather than a formatted string: the hour-12/24
+// spelling of midnight differs between engines, and the parts are the same
+// numbers everywhere.
+export function getGuildDateTimeLocalValue(date = new Date(), timeZone = GUILD_TIME_ZONE) {
+  const value = date instanceof Date ? date : new Date(date);
+
+  if (Number.isNaN(value.getTime())) {
+    return '';
+  }
+
+  const parts = new Intl.DateTimeFormat('en-US', {
+    day: '2-digit',
+    hour: '2-digit',
+    hourCycle: 'h23',
+    minute: '2-digit',
+    month: '2-digit',
+    timeZone,
+    year: 'numeric'
+  }).formatToParts(value).reduce((collected, part) => {
+    collected[part.type] = part.value;
+    return collected;
+  }, {});
+
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
