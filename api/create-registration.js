@@ -8,6 +8,9 @@ import { getEventCostOn, isMembershipEvent } from '../shared/membershipDues.js';
 import {
   getMembershipAddressErrors,
   getMembershipAnswerErrors,
+  getMembershipPhoneTypeLabel,
+  getMembershipRenewalTypeLabel,
+  getMembershipVeteranLabel,
   sanitizeMembershipAnswers
 } from '../shared/membershipQuestions.js';
 import { getMembershipSettings, getRequireMembershipCheck } from './_lib/membership-settings.js';
@@ -2566,14 +2569,71 @@ async function sendCoordinatorRegistrationEmail(db, { event, registration }) {
   const printUrl = `${getAppOrigin()}/admin/events/${event.id}/registrations/print`;
   const eventTitle = event.title || event.eventType || 'Event';
   const subjectKind = registration.status === 'Waitlisted' ? 'Waitlist Signup' : 'Registration';
+  const membershipAddress = await getMembershipAddressForEmail(db, event, registration);
 
   await sendResendEmail({
-    html: buildCoordinatorNotificationHtml({ event, printUrl, registration, summary }),
+    html: buildCoordinatorNotificationHtml({
+      event, membershipAddress, printUrl, registration, summary
+    }),
     replyTo: registration.email,
     subject: `New ${subjectKind}: ${eventTitle}`,
-    text: buildCoordinatorNotificationText({ event, printUrl, registration, summary }),
+    text: buildCoordinatorNotificationText({
+      event, membershipAddress, printUrl, registration, summary
+    }),
     to: coordinatorContact.email
   });
+}
+
+// The address is deliberately not on the registration record - the server
+// validates it and writes it to the member's PROFILE - so the coordinator's
+// email reads it at send time, exactly as the registration sheet does at sync
+// time (see the profile lookup in _lib/event-registration-sheet.js). Copying
+// it onto the registration instead would mean a new field inside
+// validRegistration(), and a firestore.rules edit with it.
+//
+// Null for a walk-in with no profile yet, which the rows below render as
+// "Not set" rather than leaving the coordinator wondering.
+async function getMembershipAddressForEmail(db, event, registration) {
+  if (!isMembershipEvent(event)) {
+    return null;
+  }
+
+  const userId = String(registration.userId || '').trim();
+
+  if (!userId) {
+    return null;
+  }
+
+  const snapshot = await db.collection('users').doc(userId).get();
+
+  return (snapshot.exists ? snapshot.data()?.billingAddress : null) || null;
+}
+
+// Labels, not stored values, for the same reason the sheet uses them: the
+// coordinator reads this, and 'cell' and 'renewing' are what the app calls
+// these answers, not what the member was asked.
+//
+// Empty for every event type but Membership, which is what keeps this section
+// out of an ordinary registration's notification.
+function getMembershipEmailRows(event, registration, membershipAddress) {
+  if (!isMembershipEvent(event)) {
+    return [];
+  }
+
+  const address = membershipAddress || {};
+  const cityLine = [
+    address.city,
+    [address.state, address.postalCode].filter(Boolean).join(' ')
+  ].filter(Boolean).join(', ');
+
+  return [
+    ['Membership', getMembershipRenewalTypeLabel(registration.membershipRenewalType) || 'Not set'],
+    ['Phone Type', getMembershipPhoneTypeLabel(registration.membershipPhoneType) || 'Not set'],
+    ['Veteran', getMembershipVeteranLabel(registration.membershipVeteran) || 'Not set'],
+    ['Skills / Interests', registration.membershipSkills || 'None given'],
+    ['Street', address.street || 'Not set'],
+    ['City, State ZIP', cityLine || 'Not set']
+  ];
 }
 
 function getCapacitySummaryText(summary) {
@@ -2588,10 +2648,13 @@ function getCapacitySummaryText(summary) {
   return `${summary.registered}/${summary.capacity} filled (${summary.seatsAvailable} open)`;
 }
 
-function buildCoordinatorNotificationHtml({ event, printUrl, registration, summary }) {
+export function buildCoordinatorNotificationHtml({
+  event, membershipAddress = null, printUrl, registration, summary
+}) {
   const logoUrl = `${getAppOrigin()}/assets/village-quilters-logo.png`;
   const eventTitle = event.title || event.eventType || 'Event';
   const isWaitlisted = registration.status === 'Waitlisted';
+  const membershipRows = getMembershipEmailRows(event, registration, membershipAddress);
 
   return `<!doctype html>
 <html>
@@ -2627,6 +2690,10 @@ function buildCoordinatorNotificationHtml({ event, printUrl, registration, summa
                   ${buildDetailRowHtml('Payment Status', registration.paymentStatus || 'Pending')}
                   ${registration.eventPaymentRequired ? buildDetailRowHtml('Amount', formatCurrency(registration.amountDue)) : ''}
                 </section>
+                ${membershipRows.length ? `<section style="margin:0 0 18px;padding:16px;border:1px solid #e3d9ce;background:#fbf8f3;">
+                  <h2 style="margin:0 0 12px;color:#225c56;font-size:19px;line-height:1.3;">Membership Details</h2>
+                  ${membershipRows.map(([label, value]) => buildDetailRowHtml(label, value)).join('\n                  ')}
+                </section>` : ''}
                 <section style="margin:0 0 18px;padding:16px;border:1px solid #e3d9ce;background:#ffffff;">
                   <h2 style="margin:0 0 12px;color:#225c56;font-size:19px;line-height:1.3;">${escapeHtml(eventTitle)} - Current Status</h2>
                   ${buildDetailRowHtml('Capacity', getCapacitySummaryText(summary))}
@@ -2653,9 +2720,12 @@ function buildCoordinatorNotificationHtml({ event, printUrl, registration, summa
 </html>`;
 }
 
-function buildCoordinatorNotificationText({ event, printUrl, registration, summary }) {
+export function buildCoordinatorNotificationText({
+  event, membershipAddress = null, printUrl, registration, summary
+}) {
   const eventTitle = event.title || event.eventType || 'Event';
   const isWaitlisted = registration.status === 'Waitlisted';
+  const membershipRows = getMembershipEmailRows(event, registration, membershipAddress);
 
   return [
     `The Village Quilters, Inc. New ${isWaitlisted ? 'Waitlist Signup' : 'Registration'}`,
@@ -2668,6 +2738,9 @@ function buildCoordinatorNotificationText({ event, printUrl, registration, summa
     `Status: ${registration.status}`,
     `Payment Status: ${registration.paymentStatus || 'Pending'}`,
     registration.eventPaymentRequired ? `Amount: ${formatCurrency(registration.amountDue)}` : '',
+    ...(membershipRows.length
+      ? ['', 'Membership Details', ...membershipRows.map(([label, value]) => `${label}: ${value}`)]
+      : []),
     '',
     `${eventTitle} - Current Status`,
     `Capacity: ${getCapacitySummaryText(summary)}`,
