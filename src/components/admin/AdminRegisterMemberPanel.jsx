@@ -359,11 +359,16 @@ function AdminRegisterMemberPanel({
         ...(isMembershipSignup
           ? {
             adminTermsAttested: true,
+            // The keys sanitizeMembershipAnswers reads, which are NOT the
+            // keys it returns: it takes phoneType and gives back
+            // membershipPhoneType. Sending the returned shape looks right and
+            // sanitizes to four empty strings, so the panel passed its own
+            // checks and the server refused every answer.
             membershipAnswers: {
-              membershipPhoneType,
-              membershipRenewalType,
-              membershipSkills: membershipSkills.trim(),
-              membershipVeteran
+              phoneType: membershipPhoneType,
+              renewalType: membershipRenewalType,
+              skills: membershipSkills.trim(),
+              veteran: membershipVeteran
             },
             // Only ever for a walk-in: a member the guild already holds keeps
             // the address on their profile, which this form does not edit.

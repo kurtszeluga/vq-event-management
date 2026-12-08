@@ -1,6 +1,10 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  getMembershipAnswerErrors,
+  sanitizeMembershipAnswers
+} from '../../shared/membershipQuestions.js';
 
 vi.mock('../../src/services/registrationService.js', () => ({
   createAdminRegistration: vi.fn()
@@ -1024,12 +1028,19 @@ describe('recording a membership for an existing member', () => {
     // The version in force is read server-side - this panel does not
     // subscribe to app settings, so a guess made here could name the wrong one.
     expect('termsVersion' in payload).toBe(false);
-    expect(payload.membershipAnswers).toEqual({
+    // Run through the server's own sanitizer rather than compared to a shape
+    // written out here. The first version of this test asserted the keys the
+    // panel happened to send, which were the ones sanitizeMembershipAnswers
+    // RETURNS rather than the ones it READS - so the test passed while every
+    // real signup was refused with "Answer every required membership
+    // question". Asserting on the far side of the sanitizer cannot do that.
+    expect(sanitizeMembershipAnswers(payload.membershipAnswers)).toEqual({
       membershipPhoneType: 'cell',
       membershipRenewalType: 'new',
       membershipSkills: '',
       membershipVeteran: 'no'
     });
+    expect(getMembershipAnswerErrors(payload.membershipAnswers)).toEqual({});
   });
 
   it('never sends profileUpdates for a member the guild already holds', async () => {
