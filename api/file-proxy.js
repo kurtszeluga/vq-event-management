@@ -68,13 +68,12 @@ export default async function handler(request, response) {
 
     const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
     const safeDisposition = disposition === 'attachment' ? 'attachment' : 'inline';
-    const safeFileName = sanitizeFileName(filename);
     const statusCode = upstream.status === 206 ? 206 : 200;
 
     response.setHeader('Content-Type', contentType);
     response.setHeader(
       'Content-Disposition',
-      `${safeDisposition}; filename="${safeFileName || 'download.pdf'}"`
+      buildContentDisposition(safeDisposition, filename)
     );
     response.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
     copyHeader(upstream, response, 'Content-Length');
@@ -111,9 +110,52 @@ function copyHeader(upstream, response, headerName) {
   }
 }
 
+// A file name picked on a Mac is NFD - "appliqu\u00e9" arrives as a plain "e"
+// followed by the combining accent U+0301 - and Node's setHeader refuses any
+// code point above 0xFF, so putting the name straight into the header threw
+// ERR_INVALID_CHAR and the whole request 500ed. It was the PDF's file name
+// that did it, not the event title: only this value ever reaches a header.
+//
+// So the name goes out twice, which is what RFC 6266 asks for anyway: a
+// folded-to-ASCII `filename` for anything old, and a percent-encoded
+// `filename*` that every current browser prefers and that keeps the accent in
+// the saved file's name. `filename*` is percent-encoded, so it cannot carry a
+// character that breaks the header no matter what was typed.
+export function buildContentDisposition(disposition, fileName) {
+  const cleaned = sanitizeFileName(fileName);
+  const asciiFallback = toAsciiFileName(cleaned) || 'download.pdf';
+  const parts = [`${disposition}; filename="${asciiFallback}"`];
+
+  if (cleaned && cleaned !== asciiFallback) {
+    parts.push(`filename*=UTF-8''${encodeRfc5987(cleaned)}`);
+  }
+
+  return parts.join('; ');
+}
+
 function sanitizeFileName(value) {
   return String(value || '')
     .trim()
     .replace(/["\r\n]/g, '')
     .replace(/[\\/]+/g, '-');
+}
+
+// Decomposing first means an accent becomes a letter plus a mark that is then
+// dropped, so "appliqu\u00e9" folds to "applique" rather than "appliqu-" - a
+// name somebody can still read. Anything with no ASCII equivalent at all
+// (CJK, emoji) has no letter to fall back on and becomes an underscore.
+function toAsciiFileName(value) {
+  const folded = value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7e]/g, '_')
+    .replace(/_+/g, '_')
+    .trim();
+
+  return folded === '_' ? '' : folded;
+}
+
+function encodeRfc5987(value) {
+  return encodeURIComponent(value).replace(/['()*]/g, (character) =>
+    `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
 }
