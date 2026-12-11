@@ -714,9 +714,19 @@ function RegisterPage() {
   // setFormError goes last. handleEmailChange resets the registrant form
   // underneath it, and this message is the only thing that explains why the
   // page they were filling in is suddenly empty.
+  //
+  // The membership answers and the terms tick live on this page, not in the
+  // registrant form handleEmailChange resets, so they are cleared here too.
+  // Found on test 2026-12-11: after the message said "the form has been
+  // cleared", phone type, New/Renewing and veteran came back still ticked.
   const handlePaymentReservationExpired = useCallback(() => {
     resetPaymentReservation();
     handleEmailChange('');
+    setMembershipTermsAccepted(false);
+    setMembershipPhoneType('');
+    setMembershipRenewalType('');
+    setMembershipVeteran('');
+    setMembershipSkills('');
     setNeedsProfileEdits(false);
     setConfirmation(null);
     setFormError(
