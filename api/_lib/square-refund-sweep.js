@@ -2,6 +2,10 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { syncEventRegistrantNames } from './event-registrant-names.js';
 import { syncEventRegistrationSheet } from './event-registration-sheet.js';
 import {
+  describeMembershipRefundOutcome,
+  revertRefundedMembership
+} from './membership-activation.js';
+import {
   SQUARE_API_VERSION,
   buildRefundCompletionUpdate,
   classifySquareRefund,
@@ -169,10 +173,18 @@ export async function resolvePendingSquareRefund(db, registrationDoc, { fetchRef
     console.error('Refund completion synced the records but not the sheet', eventId, syncError);
   }
 
+  // A card refund that started as pending only becomes Refunded here, so this
+  // is also where a refunded membership has to be put back. The webhook and
+  // the admin's own refund call it too, but for a pending refund neither of
+  // them ever saw it finish - and production's webhook has never delivered.
+  // Never throws; a no-op for anything that is not a membership.
+  const membershipRevert = await revertRefundedMembership(db, registrationId);
+
   return {
     ...base,
     amount: verdict.refundAmount,
     eventId,
+    membershipRefundMessage: describeMembershipRefundOutcome(membershipRevert),
     outcome: 'completed',
     squareRefundId,
     squareStatus: verdict.status

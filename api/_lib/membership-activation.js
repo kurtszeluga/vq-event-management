@@ -332,26 +332,26 @@ export function isRefundedMembershipRegistration(registration) {
 // while an exception here would unwind a refund that has already been paid.
 export async function revertRefundedMembership(db, registrationId) {
   if (!registrationId) {
-    return { reverted: false, reason: 'No registration was given.' };
+    return { code: 'no-registration', reverted: false, reason: 'No registration was given.' };
   }
 
   try {
     const registrationSnap = await db.collection('registrations').doc(registrationId).get();
 
     if (!registrationSnap.exists) {
-      return { reverted: false, reason: 'The registration was not found.' };
+      return { code: 'no-registration', reverted: false, reason: 'The registration was not found.' };
     }
 
     const registration = registrationSnap.data();
 
     if (!isRefundedMembershipRegistration(registration)) {
-      return { reverted: false, reason: 'This is not a refunded membership registration.' };
+      return { code: 'not-membership-refund', reverted: false, reason: 'This is not a refunded membership registration.' };
     }
 
     const profileId = String(registration.userId || '').trim();
 
     if (!profileId) {
-      return { reverted: false, reason: 'This registration carries no member profile.' };
+      return { code: 'guest', reverted: false, reason: 'This registration carries no member profile.' };
     }
 
     return await db.runTransaction(async (transaction) => {
@@ -363,11 +363,11 @@ export async function revertRefundedMembership(db, registrationId) {
       const profileSnap = await transaction.get(profileRef);
 
       if (!profileSnap.exists) {
-        return { reverted: false, reason: 'The member profile was not found.' };
+        return { code: 'profile-missing', reverted: false, reason: 'The member profile was not found.' };
       }
 
       if (refundSnap.exists) {
-        return { reverted: false, reason: 'This refund has already been applied.' };
+        return { code: 'already-applied', reverted: false, reason: 'This refund has already been applied.' };
       }
 
       // A membership paid before the before-snapshot existed, or one an admin
@@ -378,6 +378,7 @@ export async function revertRefundedMembership(db, registrationId) {
 
       if (!previous || !applied) {
         return {
+          code: 'no-before-state',
           reverted: false,
           reason: 'This payment carries no before-state, so there is nothing to put back.'
         };
@@ -387,6 +388,8 @@ export async function revertRefundedMembership(db, registrationId) {
 
       if (!sameMembershipState(profile, applied)) {
         return {
+          code: 'changed',
+          currentStatus: profile.membershipStatus || null,
           reverted: false,
           reason: 'The membership has changed since this payment, so it was left alone.'
         };
@@ -446,11 +449,46 @@ export async function revertRefundedMembership(db, registrationId) {
         now
       );
 
-      return { profileId, reverted: true, restoredTo: previous.membershipStatus || null };
+      return { code: 'reverted', profileId, reverted: true, restoredTo: previous.membershipStatus || null };
     });
   } catch (error) {
     console.error('Could not revert the refunded membership', registrationId, error);
 
-    return { reverted: false, reason: error.message || 'The membership could not be reverted.' };
+    return { code: 'error', reverted: false, reason: error.message || 'The membership could not be reverted.' };
+  }
+}
+
+// What a refund did to the member's membership, in words an admin can act on.
+// Every outcome is deliberate, but "the registration says Refunded and the
+// member still says Active" reads as a bug unless it comes with its reason -
+// which is how it was reported on 2026-12-11, about members who were already
+// Active before the payment that was refunded.
+//
+// Returns '' when the registration is not a membership at all, so a caller can
+// append it to any refund message without checking the event type first.
+export function describeMembershipRefundOutcome(result = {}) {
+  switch (result.code) {
+    case 'reverted':
+      return result.restoredTo === 'Active'
+        ? 'Membership: this member was already Active before this payment, so they stay Active.'
+        : `Membership: put back to ${result.restoredTo || 'no status'}, as it was before this payment.`;
+    case 'awaiting-square':
+      return 'Membership: it will be put back once Square confirms the refund.';
+    case 'guest':
+      return 'Membership: nothing to change - this signup has no member profile.';
+    case 'profile-missing':
+      return 'Membership: nothing to change - the member profile no longer exists.';
+    case 'already-applied':
+      return 'Membership: this refund was already applied to the membership.';
+    case 'no-before-state':
+      return 'Membership: left as it is. This payment was recorded before the app kept the '
+        + 'membership\'s earlier state, so set it by hand in User Controls if it is wrong.';
+    case 'changed':
+      return `Membership: left at ${result.currentStatus || 'its current status'}. It was changed after `
+        + 'this payment (an edit, an import or another payment), so check it in User Controls.';
+    case 'error':
+      return `Membership: could not be updated (${result.reason || 'unknown error'}). Check it in User Controls.`;
+    default:
+      return '';
   }
 }

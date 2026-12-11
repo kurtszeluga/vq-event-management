@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   ACTIVATABLE_MEMBERSHIP_STATUSES,
   activatePaidMembership,
+  describeMembershipRefundOutcome,
   isArchivedProfile,
   isPaidMembershipRegistration,
   revertRefundedMembership,
@@ -650,4 +651,50 @@ test('a second activation keeps the first run\'s before-state', async () => {
   assert.equal(secondRow.value.updatedMembershipSnapshot.before.membershipYearPaid, null);
   // The after side is still current, so the drift guard keeps working.
   assert.equal(secondRow.value.updatedMembershipSnapshot.after.membershipYearPaid, 2027);
+});
+
+// Reported on 2026-12-11: refunded memberships "still say Active". Every one
+// was a deliberate outcome, but the admin was never told which, so each
+// outcome now carries a code and a sentence the refund confirmation shows.
+test('every refund outcome tells the admin what happened to the membership', async () => {
+  const activeBefore = { ...LAPSED_BEFORE, membershipStatus: 'Active', membershipYearPaid: 2026 };
+  const stillActive = activationDb({
+    payments: { 'membership-reg-1': paymentRow(activeBefore, PAID_AFTER) },
+    profile: { ...PAID_AFTER, status: 'Active' },
+    registration: REFUNDED_MEMBERSHIP
+  });
+  const reverted = activationDb({
+    payments: { 'membership-reg-1': paymentRow(LAPSED_BEFORE, PAID_AFTER) },
+    profile: { ...PAID_AFTER, status: 'Active' },
+    registration: REFUNDED_MEMBERSHIP
+  });
+  const changed = activationDb({
+    payments: { 'membership-reg-1': paymentRow(LAPSED_BEFORE, PAID_AFTER) },
+    profile: { ...PAID_AFTER, membershipStatus: 'Archived', status: 'Active' },
+    registration: REFUNDED_MEMBERSHIP
+  });
+  const noBefore = activationDb({
+    payments: { 'membership-reg-1': { amount: 50, status: 'Paid' } },
+    profile: { ...PAID_AFTER, status: 'Active' },
+    registration: REFUNDED_MEMBERSHIP
+  });
+  const guest = activationDb({ registration: { ...REFUNDED_MEMBERSHIP, userId: '' } });
+
+  const message = async ({ db }) => describeMembershipRefundOutcome(await revertRefundedMembership(db, 'reg-1'));
+
+  assert.match(await message(stillActive), /already Active before this payment, so they stay Active/);
+  assert.match(await message(reverted), /put back to Inactive/);
+  assert.match(await message(changed), /left at Archived.*changed after this payment/);
+  assert.match(await message(noBefore), /before the app kept the membership's earlier state/);
+  assert.match(await message(guest), /no member profile/);
+  assert.match(describeMembershipRefundOutcome({ code: 'awaiting-square' }), /once Square confirms/);
+});
+
+test('a refund on anything but a membership adds nothing to the message', async () => {
+  const workshop = activationDb({
+    registration: { ...REFUNDED_MEMBERSHIP, eventType: 'Workshop' }
+  });
+
+  assert.equal(describeMembershipRefundOutcome(await revertRefundedMembership(workshop.db, 'reg-1')), '');
+  assert.equal(describeMembershipRefundOutcome(), '');
 });

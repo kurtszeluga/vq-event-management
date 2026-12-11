@@ -8,6 +8,7 @@ import {
 } from '../api/_lib/square-reconciliation.js';
 import {
   createSquareRefundFetcher,
+  resolvePendingSquareRefund,
   sweepPendingSquareRefunds
 } from '../api/_lib/square-refund-sweep.js';
 
@@ -441,4 +442,41 @@ test('a refund with no comment does not blank the one the row already has', asyn
   const write = db.writes.docSets.find((entry) => entry.id === 'refund-pending-refund-waiting');
 
   assert.ok(!('refundComment' in write.data.reviewDetails));
+});
+
+// A card refund Square only accepted as pending becomes Refunded HERE, so
+// this is the one place that can put a refunded membership back - the admin's
+// refund call saw it pending and the production webhook has never delivered.
+// Found 2026-12-11 tracing refunded memberships that still read Active.
+test('a completed membership refund is offered to the membership revert', async () => {
+  const registration = fakeDoc('reg-member', {
+    amountPaid: 11,
+    eventType: 'Membership',
+    paymentStatus: 'Refund Pending',
+    squareRefundId: 'refund-member',
+    squareTransactionId: 'payment-member'
+  });
+  // The revert re-reads the registration after the completion write; the fake
+  // serves direct doc reads from reviewDocs, so seed the refunded state there.
+  // No profile on it, so the revert stops at its first profile check - which
+  // is enough to show it ran, and says so in words.
+  const db = fakeDb({
+    paymentsByTransaction: {
+      'payment-member': { data: () => ({ amount: 11 }), id: 'pay-m', ref: { id: 'pay-m' } }
+    },
+    registrations: [registration],
+    reviewDocs: {
+      'reg-member': { eventType: 'Membership', paymentStatus: 'Refunded', userId: '' }
+    }
+  });
+
+  const result = await resolvePendingSquareRefund(db, registration, {
+    fetchRefund: async (refundId) => ({
+      ok: true,
+      refund: { amount_money: { amount: 1100 }, id: refundId, status: 'COMPLETED' }
+    })
+  });
+
+  assert.equal(result.outcome, 'completed');
+  assert.match(result.membershipRefundMessage, /no member profile/);
 });

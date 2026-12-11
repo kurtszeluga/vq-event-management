@@ -5,8 +5,10 @@ import { syncEventRegistrantNames } from './_lib/event-registrant-names.js';
 import { syncEventRegistrationSheet } from './_lib/event-registration-sheet.js';
 import {
   activatePaidMembership,
+  describeMembershipRefundOutcome,
   revertRefundedMembership
 } from './_lib/membership-activation.js';
+import { isMembershipEvent } from '../shared/membershipDues.js';
 import { enforceRateLimit } from './_lib/rate-limit.js';
 import { isSeatHoldingRegistration } from './_lib/registration-capacity.js';
 import { createNextWaitlistOffer } from './_lib/waitlist.js';
@@ -208,7 +210,17 @@ export default async function handler(request, response) {
     // The other direction: a refunded membership puts the member back the
     // way the payment found them. Both are guarded on the registration's
     // own state, so only one of them ever does anything.
-    await revertRefundedMembership(db, registrationId);
+    const membershipRevert = await revertRefundedMembership(db, registrationId);
+    // Said back to the admin, because the outcome is often "left Active" for
+    // a good reason they cannot otherwise see. A card refund Square has only
+    // accepted as pending has not reverted anything yet - the daily check or
+    // "Check with Square" does that when it completes.
+    const membershipRefundMessage = describeMembershipRefundOutcome(
+      isMembershipEvent({ eventType: before.eventType })
+        && effectivePaymentUpdate.paymentStatus === 'Refund Pending'
+        ? { code: 'awaiting-square' }
+        : membershipRevert
+    );
 
     const isRefundCancellation = isRefundCancellationUpdate({
       paymentUpdate: effectivePaymentUpdate,
@@ -259,6 +271,7 @@ export default async function handler(request, response) {
     }
 
     response.status(200).json({
+      membershipRefundMessage,
       payment: effectivePaymentUpdate,
       squareRefund: squareRefund ? {
         id: squareRefund.id || '',
@@ -333,7 +346,7 @@ async function checkSquareRefund({ db, request, response }) {
   });
 
   response.status(200).json({
-    message: describeRefundCheckOutcome(result),
+    message: [describeRefundCheckOutcome(result), result.membershipRefundMessage || ''].filter(Boolean).join(' '),
     ok: result.outcome !== 'error',
     outcome: result.outcome,
     squareStatus: result.squareStatus || ''

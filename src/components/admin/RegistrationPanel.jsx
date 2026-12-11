@@ -673,15 +673,20 @@ function RegistrationPanel({
     setSavingRegistrationId(registration.id);
 
     try {
-      await updateRegistrationPayment(
+      const result = await updateRegistrationPayment(
         registration.id,
         nextPayment,
         currentUserProfile
       );
 
-      setSuccessMessage(processSquareRefund
-        ? 'Square refund submitted. The registration was cancelled and the seat was returned.'
-        : 'Registration changes saved.');
+      // On a membership refund the server says what happened to the member's
+      // membership - often "stays Active", for a reason the admin cannot see.
+      setSuccessMessage([
+        processSquareRefund
+          ? 'Square refund submitted. The registration was cancelled and the seat was returned.'
+          : 'Registration changes saved.',
+        result?.membershipRefundMessage || ''
+      ].filter(Boolean).join(' '));
       setSelectedRegistrationId('');
       setSelectedPaymentAmount('');
       setSelectedPaymentMethod('');
